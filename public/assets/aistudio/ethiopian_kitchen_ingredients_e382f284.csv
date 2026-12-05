@@ -1,0 +1,82 @@
+﻿Ingredient Name (የግብዓቱ ስም),Category (ምድብ),Issuance Unit (ወጪ መለኪያ),Stock-In Unit (መግዣ መለኪያ),Storage Type (የማስቀመጫ ቦታ)
+ነጭ ጤፍ (White Teff),Grains & Flours (እህል እና ዱቄት),Kilogram (Kg),Quintal (100 Kg) / Kg,Perishable / Dry Store
+ሰርገኛ ጤፍ (Mixed/Sergeña Teff),Grains & Flours (እህል እና ዱቄት),Kilogram (Kg),Quintal (100 Kg) / Kg,Dry Store
+ቀይ ጤፍ (Red Teff),Grains & Flours (እህል እና ዱቄት),Kilogram (Kg),Quintal (100 Kg) / Kg,Dry Store
+የስንዴ ዱቄት (Wheat Flour - Furushka/Fino),Grains & Flours (እህል እና ዱቄት),Kilogram (Kg),Quintal (50/100 Kg),Dry Store
+የበቆሎ ዱቄት (Corn/Maize Flour),Grains & Flours (እህል እና ዱቄት),Kilogram (Kg),Quintal (50/100 Kg),Dry Store
+የገብስ ዱቄት / በሶ (Barley Flour / Besso),Grains & Flours (እህል እና ዱቄት),Kilogram (Kg),Kg,Dry Store
+ሽሮ ዱቄት (Shiro Powder - Miten/Bozena),Legumes & Powders (ጥራጥሬ እና ዱቄት),Kilogram (Kg),Kg,Dry Store
+ምስር ክክ (Red Split Lentils - Misir),Legumes & Powders (ጥራጥሬ እና ዱቄት),Kilogram (Kg),Quintal / Kg,Dry Store
+አተር ክክ (Yellow Split Peas - Kik),Legumes & Powders (ጥራጥሬ እና ዱቄት),Kilogram (Kg),Quintal / Kg,Dry Store
+ባቄላ (Fava Beans - Bakela),Legumes & Powders (ጥራጥሬ እና ዱቄት),Kilogram (Kg),Quintal / Kg,Dry Store
+ሽምብራ (Chickpeas - Shimbra),Legumes & Powders (ጥራጥሬ እና ዱቄት),Kilogram (Kg),Quintal / Kg,Dry Store
+ቦሎቄ (Kidney Beans - Boloke),Legumes & Powders (ጥራጥሬ እና ዱቄት),Kilogram (Kg),Quintal / Kg,Dry Store
+ሩዝ (Rice - Basmati / Long Grain),Grains & Pasta (እህል እና ፓስታ),Kilogram (Kg),Sack (25/50 Kg),Dry Store
+ፓስታ (Spaghetti / Pasta),Grains & Pasta (እህል እና ፓስታ),Pack (500g) / Kg,Carton (20 Packs),Dry Store
+መኮሮኒ (Macaroni),Grains & Pasta (እህል እና ፓስታ),Pack (500g) / Kg,Carton (20 Packs),Dry Store
+ዳቦ / ሳንዱዊች ዳቦ (Bread / Sliced Bread),Bakery (ዳቦ),Piece (Loaf),Piece,Daily Fresh
+የበሬ ስጋ - ቁርጥ/ጥብስ (Beef - Steak/Tibs Cut),Meat & Poultry (ስጋ እና ዶሮ),Kilogram (Kg),Kg,Cold Storage / Freezer
+የበሬ ስጋ - ቀይ ወጥ (Beef - Stew Cut),Meat & Poultry (ስጋ እና ዶሮ),Kilogram (Kg),Kg,Cold Storage / Freezer
+የበሬ ስጋ - ክትፎ (Beef - Minced for Kitfo),Meat & Poultry (ስጋ እና ዶሮ),Kilogram (Kg),Kg,Cold Storage / Freezer
+የበሬ ጎድን (Beef Ribs),Meat & Poultry (ስጋ እና ዶሮ),Kilogram (Kg),Kg,Cold Storage / Freezer
+የበግ ስጋ (Mutton / Lamb),Meat & Poultry (ስጋ እና ዶሮ),Kilogram (Kg),Whole / Kg,Cold Storage / Freezer
+የፍየል ስጋ (Goat Meat),Meat & Poultry (ስጋ እና ዶሮ),Kilogram (Kg),Whole / Kg,Cold Storage / Freezer
+ሙሉ ዶሮ (Whole Chicken),Meat & Poultry (ስጋ እና ዶሮ),Piece / Kg,Piece / Kg,Cold Storage / Freezer
+የዶሮ ጡት / ታፋ (Chicken Breast / Drumsticks),Meat & Poultry (ስጋ እና ዶሮ),Kilogram (Kg),Kg,Cold Storage / Freezer
+አሳ - ቲላፒያ / ናይል ፐርች (Fish Fillet - Tilapia/Nile Perch),Seafood / Fish (አሳ),Kilogram (Kg),Kg,Freezer
+እንቁላል (Eggs),Dairy & Eggs (ወተት ተዋጽኦ እና እንቁላል),Piece,Tray (30 Eggs),Cool Store
+የምግብ ዘይት (Cooking Vegetable/Sunflower Oil),Oils & Fats (ዘይት እና ቅቤ),Liter (L),Jerrycan (5L / 20L),Dry Store
+የወይራ ዘይት (Olive Oil),Oils & Fats (ዘይት እና ዱቄት),Liter (L),Bottle (1L / 5L),Dry Store
+የለጋ ቅቤ (Ethiopian Spiced/Unspiced Butter - Niter Kibbeh),Oils & Fats (ዘይት እና ቅቤ),Kilogram (Kg),Kg,Refrigerator
+የገበታ ቅቤ / ማርጋሪን (Table Butter / Margarine),Dairy & Eggs (ወተት ተዋጽኦ),Pack (250g/500g) / Kg,Carton / Kg,Refrigerator
+ትኩስ ወተት (Fresh Milk),Dairy & Eggs (ወተት ተዋጽኦ),Liter (L),Liter / Pack,Refrigerator
+እርጎ (Yogurt / Ergo),Dairy & Eggs (ወተት ተዋጽኦ),Liter / Cup,Liter / Cup,Refrigerator
+አይብ (Ethiopian Cottage Cheese - Ayib),Dairy & Eggs (ወተት ተዋጽኦ),Kilogram (Kg),Kg,Refrigerator
+ሞዛሬላ / ቼዳር ቺዝ (Mozzarella / Cheddar Cheese),Dairy & Eggs (ወተት ተዋጽኦ),Kilogram (Kg),Block / Kg,Refrigerator
+ቀይ ሽንኩርት (Red Onion),Vegetables (አትክልት),Kilogram (Kg),Sack (50/100 Kg) / Kg,Fresh Produce Store
+ነጭ ሽንኩርት (Garlic),Vegetables (አትክልት),Kilogram (Kg),Kg,Fresh Produce Store
+ቲማቲም (Tomato),Vegetables (አትክልት),Kilogram (Kg),Crate / Kg,Fresh Produce Store
+ድንች (Potato),Vegetables (አትክልት),Kilogram (Kg),Sack / Kg,Fresh Produce Store
+ቃሪያ (Green Chili / Jalapeño),Vegetables (አትክልት),Kilogram (Kg),Kg,Fresh Produce Store
+ዝንጅብል (Ginger),Vegetables (አትክልት),Kilogram (Kg),Kg,Fresh Produce Store
+ጥቅል ጎመን (Cabbage),Vegetables (አትክልት),Kilogram (Kg) / Head,Kg / Piece,Fresh Produce Store
+ሀበሻ ጎመን (Ethiopian Kale / Collard Greens),Vegetables (አትክልት),Bunch / Kg,Bunch / Kg,Daily Fresh
+ካሮት (Carrot),Vegetables (አትክልት),Kilogram (Kg),Kg,Fresh Produce Store
+ቀይ ስር (Beetroot),Vegetables (አትክልት),Kilogram (Kg),Kg,Fresh Produce Store
+ሰላጣ (Lettuce),Vegetables (አትክልት),Bunch / Kg,Bunch / Kg,Refrigerator
+ቆስጣ (Swiss Chard / Spinach),Vegetables (አትክልት),Bunch / Kg,Bunch / Kg,Daily Fresh
+ፎሶሊያ (Green Beans),Vegetables (አትክልት),Kilogram (Kg),Kg,Fresh Produce Store
+ዝኩኒ (Zucchini),Vegetables (አትክልት),Kilogram (Kg),Kg,Fresh Produce Store
+ፍልፍል / ቤል ፔፐር (Bell Peppers - Green/Red/Yellow),Vegetables (አትክልት),Kilogram (Kg),Kg,Refrigerator
+እንጉዳይ (Mushrooms - Fresh/Canned),Vegetables (አትክልት),Can / Kg,Carton / Kg,Dry / Cold Store
+ሎሚ (Lemon / Lime),Fruits (ፍራፍሬ),Kilogram (Kg),Kg,Fresh Produce Store
+አቮካዶ (Avocado),Fruits (ፍራፍሬ),Kilogram (Kg),Kg,Fresh Produce Store
+ሙዝ (Banana),Fruits (ፍራፍሬ),Kilogram (Kg),Kg,Fresh Produce Store
+ፓፓያ (Papaya),Fruits (ፍራፍሬ),Kilogram (Kg),Kg,Fresh Produce Store
+ማንጎ (Mango),Fruits (ፍራፍሬ),Kilogram (Kg),Kg,Fresh Produce Store
+ብርቱካን (Orange),Fruits (ፍራፍሬ),Kilogram (Kg),Kg,Fresh Produce Store
+አናናስ (Pineapple),Fruits (ፍራፍሬ),Piece / Kg,Piece / Kg,Fresh Produce Store
+በርበሬ (Berbere Chili Powder),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Kg,Dry Store
+ሚጥሚጣ (Mitmita Chili Powder),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Kg,Dry Store
+እርድ (Turmeric Powder),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Kg,Dry Store
+ኮረሪማ (Ethiopian Cardamom - Korerima),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Kg,Dry Store
+መከለሻ (Mekelesha Spice Mix),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Kg,Dry Store
+ቁንዶ በርበሬ (Black Pepper),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg) / Gram,Kg / Pack,Dry Store
+ነጭ አዝሙድ (Bishop's Weed - Nech Azmud),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Kg,Dry Store
+ጥቁር አዝሙድ (Black Cumin - Tikur Azmud),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Kg,Dry Store
+ሮዝመሪ / የጥብስ ቅጠል (Rosemary),Herbs (ቅጠላ ቅጠል),Bunch / Gram,Bunch / Kg,Fresh / Dry Store
+በሶብላ (Sacred Basil - Besobila),Herbs (ቅጠላ ቅጠል),Gram / Kg,Kg,Dry Store
+ኮሰረት (Koseret),Herbs (ቅጠላ ቅጠል),Gram / Kg,Kg,Dry Store
+ጨው (Iodized Salt),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Sack (25/50 Kg) / Pack,Dry Store
+ስኳር (Sugar),Spices & Seasonings (ቅመማ ቅመም),Kilogram (Kg),Sack (50 Kg) / Kg,Dry Store
+የዶሮ/ስጋ ጣዕም ማጣፈጫ (Bouillon Cubes / Maggi / Knorr),Spices & Seasonings (ቅመማ ቅመም),Piece / Pack,Box / Carton,Dry Store
+የቲማቲም ድልህ (Tomato Paste / Salsa),Sauces & Condiments (ሶስ እና ማጣፈጫ),Tin (400g / 800g / 2.2kg),Carton (12/24 Tins),Dry Store
+ኬቻፕ (Tomato Ketchup),Sauces & Condiments (ሶስ እና ማጣፈጫ),Bottle,Carton,Dry Store
+ማዮኔዝ (Mayonnaise),Sauces & Condiments (ሶስ እና ማጣፈጫ),Jar / Bottle,Carton,Dry / Cold Store
+ሰናፍጭ (Mustard),Sauces & Condiments (ሶስ እና ማጣፈጫ),Bottle / Jar,Carton,Dry Store
+ሶያ ሶስ (Soy Sauce),Sauces & Condiments (ሶስ እና ማጣፈጫ),Bottle,Carton,Dry Store
+አቼቶ / ቪኔጋር (Vinegar),Sauces & Condiments (ሶስ እና ማጣፈጫ),Bottle,Carton,Dry Store
+እርሾ እና ቤኪንግ ፓውደር (Yeast & Baking Powder),Baking Supplies (የዳቦ ግብዓት),Pack / Gram,Box,Dry Store
+የቡና ፍሬ / የተፈጨ ቡና (Roasted/Raw Coffee Beans),Hot Beverages (ትኩስ መጠጦች),Kilogram (Kg),Kg,Dry Store
+ሻይ ቅጠል (Black Tea Leaves / Tea Bags),Hot Beverages (ትኩስ መጠጦች),Pack / Box,Carton,Dry Store
+ማር (Natural Honey),Condiments (ማጣፈጫ),Kilogram (Kg),Jar / Kg,Dry Store

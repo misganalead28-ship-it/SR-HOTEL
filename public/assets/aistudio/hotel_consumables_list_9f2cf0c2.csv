@@ -1,0 +1,46 @@
+﻿Item Name (የዕቃው ስም),Category (ምድብ),Issuance Unit (ወጪ መለኪያ),Stock-In Unit (መግዣ መለኪያ),Department (የሚጠቀመው ክፍል)
+ፈሳሽ የእቃ ማጠቢያ ሳሙና (Liquid Dishwashing Soap),Cleaning & Kitchen Sanitation (የጽዳት ኬሚካሎች),Liter (L),Jerrycan (5L / 20L),Housekeeping / Kitchen
+የዱቄት ሳሙና (Detergent Powder - Omo/Ariel),Cleaning & Laundry (የጽዳት እና የልብስ ማጠቢያ),Kilogram (Kg) / Pack,Sack (10/25 Kg) / Pack,Housekeeping / Laundry
+በረኪና / ክሎሪን (Bleach / Chlorine),Cleaning & Sanitation (የጽዳት ኬሚካሎች),Liter (L),Jerrycan (5L / 20L),Housekeeping / Kitchen
+የወለል ማጽጃ ፈሳሽ (Floor Cleaner / Disinfectant),Cleaning & Sanitation (የጽዳት ኬሚካሎች),Liter (L),Jerrycan (5L / 20L),Housekeeping
+የመስታወት ማጽጃ (Glass & Window Cleaner),Cleaning & Sanitation (የጽዳት ኬሚካሎች),Bottle (Spray),Carton (12 Bottles),Housekeeping
+የመጸዳጃ ቤት ማጽጃ (Toilet Bowl Cleaner - Harpic),Cleaning & Sanitation (የጽዳት ኬሚካሎች),Bottle (750ml),Carton (12 Bottles),Housekeeping
+የእጅ መታጠቢያ ፈሳሽ ሳሙና (Liquid Hand Wash),Restroom & Guest Supplies (የመታጠቢያ ቤት ዕቃዎች),Liter (L) / Bottle,Jerrycan (5L) / Carton,Housekeeping / Restrooms
+የአየር ማደሻ ስፕሬይ (Air Freshener Spray),Housekeeping Supplies (የጽዳት ዕቃዎች),Can (300ml),Carton (12/24 Cans),Housekeeping / Hall
+የፀረ-ተባይ መርጫ (Insecticide Spray - Roach/Mosquito),Housekeeping Supplies (የጽዳት ዕቃዎች),Can (300ml/400ml),Carton (12/24 Cans),Housekeeping / Store
+የልብስ ማለስለሻ (Fabric Softener),Laundry Supplies (የልብስ ማጠቢያ),Liter (L),Jerrycan (5L),Laundry
+የመጸዳጃ ቤት ሶፍት (Toilet Tissue Paper Rolls),Paper & Tissue (ሶፍት እና ወረቀት),Roll,Pack (10/12 Rolls) / Bale,Housekeeping / Restrooms
+የጠረጴዛ ናፕኪን / ሶፍት (Table Napkins / Serviettes),Restaurant & Bar Consumables (የሬስቶራንት አላቂ ዕቃዎች),Pack,Carton / Bale,Restaurant / Bar
+የፊት / የሳጥን ሶፍት (Facial Tissue Box),Paper & Tissue (ሶፍት እና ወረቀት),Box,Carton (24/36 Boxes),Restaurant / Office
+የወጥ ቤት የወረቀት ፎጣ (Kitchen Paper Towels),Kitchen Consumables (የወጥ ቤት አላቂ ዕቃዎች),Roll,Pack / Carton,Kitchen
+የእጅ ማድረቂያ ወረቀት (Hand Paper Towels),Restroom Supplies (የመታጠቢያ ቤት ዕቃዎች),Pack,Carton,Restrooms
+አልሙኒየም ፎይል (Aluminum Foil Roll),Kitchen & Packaging (የወጥ ቤት እና ፓኪንግ),Roll,Box / Carton,Kitchen
+ክሊንግ ፊልም / የምግብ መሸፈኛ ፕላስቲክ (Cling Film Wrap),Kitchen & Packaging (የወጥ ቤት እና ፓኪንግ),Roll,Box / Carton,Kitchen
+የቴክ-አዌይ የምግብ ሳጥኖች (Takeaway Food Containers - Foam/Plastic),Takeaway & Packaging (ፓኪንግ),Piece,Pack (50/100 Pcs),Restaurant / Kitchen
+የፕላስቲክ ቦርሳዎች / ፌስታል (Plastic Carry Bags),Takeaway & Packaging (ፓኪንግ),Pack / Kg,Pack / Bale,Restaurant / Bar
+አንድ ጊዜ የሚጣሉ ኩባያዎች (Disposable Coffee/Juice Cups),Takeaway & Packaging (ፓኪንግ),Piece,Pack (50 Pcs),Restaurant / Bar
+አንድ ጊዜ የሚጣሉ ማንኪያ እና ሹካዎች (Disposable Spoons & Forks),Takeaway & Packaging (ፓኪንግ),Piece,Pack (100 Pcs),Restaurant / Kitchen
+ጁስ መጠጫ ስትሮው (Drinking Straws),Bar Consumables (የባር አላቂ ዕቃዎች),Piece,Pack (100/200 Pcs),Bar / Restaurant
+ቱዝፒክ / የጥርስ መፋቂያ (Toothpicks),Restaurant Consumables (የሬስቶራንት አላቂ ዕቃዎች),Box / Pack,Carton,Restaurant
+የድስት መፈግፈጊያ ስፖንጅ እና ሽቦ (Dish Sponge & Steel Wool Scrubber),Kitchen Sanitation (የወጥ ቤት ጽዳት),Piece,Pack (12 Pcs),Kitchen
+የቆሻሻ መጣያ ፌስታል (Garbage / Trash Bags - Heavy Duty),Cleaning & Sanitation (የጽዳት ዕቃዎች),Piece / Roll,Pack (10/20 Pcs),Housekeeping / Kitchen
+የወጥ ቤት ጓንት እና ኮፍያ (Disposable Gloves & Hairnets),Kitchen Hygiene (የወጥ ቤት ንጽህና),Pair / Piece,Box (100 Pcs),Kitchen
+መጥረጊያ (Broom - Soft & Hard),Cleaning Tools (የጽዳት መገልገያዎች),Piece,Piece / Dozen,Housekeeping
+መወልወያ ሞፕ (Floor Mop & Refill Heads),Cleaning Tools (የጽዳት መገልገያዎች),Piece,Piece,Housekeeping
+የውሃ መጥረጊያ ዋይፐር (Floor Squeegee / Wiper),Cleaning Tools (የጽዳት መገልገያዎች),Piece,Piece,Housekeeping
+የጠረጴዛ መወልወያ ጨርቅ (Microfiber Cleaning Cloths),Cleaning Tools (የጽዳት መገልገያዎች),Piece,Pack (6/12 Pcs),Restaurant / Housekeeping
+የመጸዳጃ ቤት ብሩሽ (Toilet Brush),Cleaning Tools (የጽዳት መገልገያዎች),Piece,Piece,Housekeeping
+የቆሻሻ ማፈሻ (Dustpan),Cleaning Tools (የጽዳት መገልገያዎች),Piece,Piece,Housekeeping
+የካሸር / POS ማሽን የደረሰኝ ወረቀት (Thermal Receipt Paper Rolls - 80mm/57mm),POS & Cashier Supplies (የካሸር ዕቃዎች),Roll,Box (50 Rolls),Cashier / Reception
+የክፍያ እና የትዕዛዝ ደረሰኝ ፓድ (Waiter Order Pads / Vouchers),Restaurant & Office (የቢሮ እና የአስተናጋጅ ዕቃዎች),Pad / Book,Pack (10 Pads),Restaurant / Cashier
+A4 የፕሪንተር ወረቀት (A4 Printing Paper),Office Stationery (የጽህፈት መሳሪያ),Ream (500 Sheets),Box (5 Reams),Office / Store
+እስክሪብቶ (Ballpoint Pens - Blue/Black/Red),Office Stationery (የጽህፈት መሳሪያ),Piece,Box (50 Pcs),Office / Restaurant
+ማስታወሻ ደብተር / ሌጀር (Hardcover Register / Ledger Books),Office Stationery (የጽህፈት መሳሪያ),Piece,Piece,Office / Store
+ስቴፕለር እና የስቴፕለር ሽቦ (Stapler & Staples),Office Stationery (የጽህፈት መሳሪያ),Box,Box,Office
+ፋይል ማቀፊያ (Box Files & Folder Files),Office Stationery (የጽህፈት መሳሪያ),Piece,Pack,Office
+ከሰል (Charcoal - for Grilling/Coffee Ceremony),Fuel & Energy (ነዳጅ እና ኃይል),Sack / Kg,Sack,Kitchen / Coffee Corner
+የማገዶ እንጨት / ጋዝ (Cooking Gas LPG / Firewood),Fuel & Energy (ነዳጅ እና ኃይል),Cylinder / Kg,Cylinder,Kitchen
+የጄነሬተር ናፍጣ / ቤንዚን (Generator Diesel / Petrol),Fuel & Energy (ነዳጅ እና ኃይል),Liter (L),Liter / Jerrycan,Maintenance / Generator
+የኤሌክትሪክ አምፖሎች (LED Light Bulbs),Maintenance Consumables (የጥገና አላቂ ዕቃዎች),Piece,Box (10 Pcs),Maintenance / Store
+የሪሞት እና የሰዓት ባትሪዎች (AA / AAA Batteries),Maintenance Consumables (የጥገና አላቂ ዕቃዎች),Pair / Piece,Pack / Box,Maintenance / Hall
+ክብሪት እና ላይተር (Matches & Lighters),Kitchen & Bar Consumables (የወጥ ቤት እና ባር ዕቃዎች),Piece / Pack,Pack / Box,Kitchen / Bar

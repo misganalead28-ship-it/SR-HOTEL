@@ -1,0 +1,56 @@
+﻿Asset Code (መለያ ኮድ),Asset Name (የንብረቱ ስም),Category (ምድብ),Location / Department (የሚገኝበት ክፍል),Unit (መለኪያ),Est. Lifespan (የአገልግሎት ዘመን),Status (ሁኔታ)
+FA-KIT-001,የጋዝ / ኤሌክትሪክ ስቶቭ (Commercial Gas/Electric Stove),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,7-10 Years,Active
+FA-KIT-002,የመጋገሪያ ኦቭን (Commercial Baking/Roasting Oven),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,7-10 Years,Active
+FA-KIT-003,ግሪል እና ጥልቅ ፍራየር (Commercial Grill & Deep Fryer),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,5-8 Years,Active
+FA-KIT-004,ጥልቅ ማቀዝቀዣ (Deep Freezer),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen / Store (ወጥ ቤት/ስቶር),Piece,8-10 Years,Active
+FA-KIT-005,ባለ ሁለት በር የወጥ ቤት ፍሪጅ (Commercial Double-Door Refrigerator),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,8-10 Years,Active
+FA-KIT-006,የስጋ መፍጫ ማሽን (Electric Meat Mincer),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,5-7 Years,Active
+FA-KIT-007,የንግድ ጁስ መፍጫ እና ብሌንደር (Commercial Blender & Juicer),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen / Bar (ወጥ ቤት/ባር),Piece,3-5 Years,Active
+FA-KIT-008,የሊጥ ማቡኪያ ማሽን (Commercial Dough Mixer),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,5-8 Years,Active
+FA-KIT-009,የድንች መላጫ እና መቁረጫ (Potato Peeler / Slicer),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,5 Years,Active
+FA-KIT-010,ትላልቅ የብረት ድስቶች (Heavy Duty Stock Pots Set),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Set / Piece,5-8 Years,Active
+FA-KIT-011,የብረት የስራ ጠረጴዛ (Stainless Steel Prep Table),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,10+ Years,Active
+FA-KIT-012,የወጥ ቤት ዕቃ ማጠቢያ ገንዳ (Commercial Stainless Sink),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,10+ Years,Active
+FA-KIT-013,የእንጀራ ምጣድ - ኤሌክትሪክ (Electric Injera Mitad),Kitchen Equipment (የወጥ ቤት ዕቃዎች),Kitchen (ወጥ ቤት),Piece,5-7 Years,Active
+FA-BAR-001,የመጠጥ ማቀዝቀዣ ፍሪጅ (Display Beverage Cooler Fridge),Restaurant & Bar Equipment (የሬስቶራንት እና ባር ዕቃዎች),Main Bar (ባር),Piece,7-10 Years,Active
+FA-BAR-002,የበረዶ መስሪያ ማሽን (Ice Cube Maker Machine),Restaurant & Bar Equipment (የሬስቶራንት እና ባር ዕቃዎች),Main Bar (ባር),Piece,5-8 Years,Active
+FA-BAR-003,የኤስፕሬሶ / ማኪያቶ ቡና ማሽን (Espresso Coffee Machine),Restaurant & Bar Equipment (የሬስቶራንት እና ባር ዕቃዎች),Bar / Coffee Corner (ባር),Piece,7-10 Years,Active
+FA-BAR-004,የቡና መፍጫ ማሽን (Commercial Coffee Grinder),Restaurant & Bar Equipment (የሬስቶራንት እና ባር ዕቃዎች),Bar / Coffee Corner (ባር),Piece,5-7 Years,Active
+FA-BAR-005,የውሃ ማሞቂያ ቦይለር (Electric Water Boiler),Restaurant & Bar Equipment (የሬስቶራንት እና ባር ዕቃዎች),Bar / Kitchen (ባር/ወጥ ቤት),Piece,5 Years,Active
+FA-BAR-006,ቻፊንግ ዲሽ / የቡፌ ማቅረቢያ (Chafing Dishes Set),Restaurant & Bar Equipment (የሬስቶራንት እና ባር ዕቃዎች),Restaurant / Hall (ሬስቶራንት/አዳራሽ),Set / Piece,5-8 Years,Active
+FA-BAR-007,የመመገቢያ ሳህኖች ስብስብ (Dinner & Soup Plates Set),Crockery & Glassware (ሳህኖች እና ብርጭቆዎች),Restaurant (ሬስቶራንት),Dozen / Set,3-5 Years,Active
+FA-BAR-008,"ሹካ፣ ማንኪያ እና ቢላዋ ስብስብ (Cutlery Set - Forks, Spoons, Knives)",Crockery & Glassware (ሳህኖች እና ብርጭቆዎች),Restaurant (ሬስቶራንት),Dozen / Set,3-5 Years,Active
+FA-BAR-009,"የቢራ፣ ወይን እና ጁስ ብርጭቆዎች (Beer, Wine & Juice Glassware)",Crockery & Glassware (ሳህኖች እና ብርጭቆዎች),Main Bar (ባር),Dozen / Set,2-3 Years,Active
+FA-BAR-010,የቡና እና ሻይ ስኒዎች ስብስብ (Coffee & Tea Cups Set),Crockery & Glassware (ሳህኖች እና ብርጭቆዎች),Restaurant / Bar (ሬስቶራንት/ባር),Dozen / Set,2-3 Years,Active
+FA-BAR-011,የምግብ እና መጠጥ ማቅረቢያ ትሪዎች (Serving Trays),Restaurant & Bar Equipment (የሬስቶራንት እና ባር ዕቃዎች),Restaurant / Bar (ሬስቶራንት/ባር),Piece,3-5 Years,Active
+FA-FUR-001,የሬስቶራንት የምግብ ጠረጴዛዎች (Dining Tables - 4/6 Seater),Furniture & Fixtures (የቤት ዕቃዎች),Restaurant (ሬስቶራንት),Piece,8-10 Years,Active
+FA-FUR-002,የሬስቶራንት ወንበሮች (Dining Chairs),Furniture & Fixtures (የቤት ዕቃዎች),Restaurant (ሬስቶራንት),Piece,7-10 Years,Active
+FA-FUR-003,የህጻናት መመገቢያ ወንበር (Baby High Chair),Furniture & Fixtures (የቤት ዕቃዎች),Restaurant (ሬስቶራንት),Piece,5 Years,Active
+FA-FUR-004,የባር ካውንተር (Wooden/Marble Bar Counter),Furniture & Fixtures (የቤት ዕቃዎች),Main Bar (ባር),Piece,10+ Years,Active
+FA-FUR-005,ረጃጅም የባር ወንበሮች (Bar Stools),Furniture & Fixtures (የቤት ዕቃዎች),Main Bar (ባር),Piece,5-8 Years,Active
+FA-FUR-006,የላውንጅ ሶፋዎች እና የቡና ጠረጴዛዎች (Lounge Sofa Sets & Coffee Tables),Furniture & Fixtures (የቤት ዕቃዎች),Lounge / VIP (ላውንጅ),Set,7-10 Years,Active
+FA-FUR-007,የስብሰባ እና የድግስ አዳራሽ ወንበሮች (Banquet / Conference Chairs),Furniture & Fixtures (የቤት ዕቃዎች),Event Hall (አዳራሽ),Piece,7-10 Years,Active
+FA-FUR-008,የመድረክ ጠረጴዛዎች እና ፖዲየም (Stage Tables & Podium),Furniture & Fixtures (የቤት ዕቃዎች),Event Hall (አዳራሽ),Piece,8-10 Years,Active
+FA-FUR-009,የቢሮ ስራ ጠረጴዛ እና ተሽከርካሪ ወንበር (Office Desk & Swivel Chair),Furniture & Fixtures (የቤት ዕቃዎች),Admin Office (ቢሮ),Set / Piece,7-10 Years,Active
+FA-FUR-010,የፋይል መቆለፊያ ካቢኔት (Metal Filing Cabinet),Furniture & Fixtures (የቤት ዕቃዎች),Admin Office (ቢሮ),Piece,10+ Years,Active
+FA-FUR-011,የስቶር ዕቃ መደርደሪያ (Heavy Duty Store Racks/Shelves),Furniture & Fixtures (የቤት ዕቃዎች),Main Store (ስቶር),Piece,10+ Years,Active
+FA-IT-001,ዴስክቶፕ ኮምፒውተር / ላፕቶፕ (Desktop Computer / Laptop),Electronics & IT (ኤሌክትሮኒክስ እና ቴክኖሎጂ),Office / Store (ቢሮ/ስቶር),Piece,4-5 Years,Active
+FA-IT-002,የPOS ታች ስክሪን ተርሚናል (Touchscreen POS Terminal),Electronics & IT (ኤሌክትሮኒክስ እና ቴክኖሎጂ),Cashier / Bar (ካሸር/ባር),Piece,4-5 Years,Active
+FA-IT-003,የደረሰኝ ፕሪንተር (Thermal Receipt Printer),Electronics & IT (ኤሌክትሮኒክስ እና ቴክኖሎጂ),Cashier / Kitchen (ካሸር/ወጥ ቤት),Piece,3-5 Years,Active
+FA-IT-004,የቢሮ ሌዘር ፕሪንተር እና ስካነር (Office LaserJet Printer/Scanner),Electronics & IT (ኤሌክትሮኒክስ እና ቴክኖሎጂ),Admin Office (ቢሮ),Piece,4-5 Years,Active
+FA-IT-005,የገንዘብ መቁጠሪያ ማሽን (Cash Counting Machine),Electronics & IT (ኤሌክትሮኒክስ እና ቴክኖሎጂ),Cashier / Office (ካሸር/ቢሮ),Piece,5 Years,Active
+FA-IT-006,የገንዘብ መቆለፊያ ሳጥን (POS Cash Drawer),Electronics & IT (ኤሌክትሮኒክስ እና ቴክኖሎጂ),Cashier (ካሸር),Piece,5-7 Years,Active
+FA-IT-007,"ስማርት ቲቪ (Smart TV - 55"" / 65"")",Audio-Visual (መዝናኛ እና ድምጽ),Restaurant / Bar / Hall,Piece,5-7 Years,Active
+FA-IT-008,ዲኮደር እና ዲሽ (DStv / Canal+ Decoder & Dish),Audio-Visual (መዝናኛ እና ድምጽ),Bar / Restaurant (ባር/ሬስቶራንት),Set,4-5 Years,Active
+FA-IT-009,ፕሮጀክተር እና ስክሪን (LCD Projector & Motorized Screen),Audio-Visual (መዝናኛ እና ድምጽ),Event Hall (አዳራሽ),Set,5 Years,Active
+FA-IT-010,"የድምጽ ማጉያ ሲስተም (Speakers, Amplifier, Mixer & Wireless Mics)",Audio-Visual (መዝናኛ እና ድምጽ),Event Hall / Bar (አዳራሽ/ባር),Set,5-7 Years,Active
+FA-IT-011,የደህንነት ካሜራ ሲስተም (CCTV Cameras & DVR/NVR),Security & Network (ደህንነት እና ኔትወርክ),All Areas (ሁሉም ክፍሎች),Set,5 Years,Active
+FA-IT-012,የWi-Fi ራውተሮች (Wi-Fi Routers & Access Points),Security & Network (ደህንነት እና ኔትወርክ),Restaurant / Hall / Office,Piece,3-5 Years,Active
+FA-FAC-001,ባለከፍተኛ ኃይል ጄነሬተር (Backup Diesel Generator),Power & Water (ኃይል እና ውሃ),Generator House (ውጭ),Piece,10-15 Years,Active
+FA-FAC-002,ቮልቴጅ ስቴቢላይዘር እና UPS (Voltage Stabilizer & UPS),Power & Water (ኃይል እና ውሃ),Kitchen / Office / Bar,Piece,5-7 Years,Active
+FA-FAC-003,"ትላልቅ የውሃ ማጠራቀሚያ ታንከሮች (Water Tankers - 5,000L/10,000L)",Power & Water (ኃይል እና ውሃ),Compound / Roof (ግቢ),Piece,10+ Years,Active
+FA-FAC-004,የውሃ መሳቢያ ፓምፕ (Electric Water Pump),Power & Water (ኃይል እና ውሃ),Water Station (ውሃ ጣቢያ),Piece,5-7 Years,Active
+FA-FAC-005,የውሃ ማጣሪያ ሲስተም (Commercial Water Filter),Power & Water (ኃይል እና ውሃ),Kitchen / Bar (ወጥ ቤት/ባር),Piece,5 Years,Active
+FA-FAC-006,የእሳት ማጥፊያ ሲሊንደሮች (Fire Extinguishers),Safety & Facility (ደህንነት እና ጥገና),Kitchen / Hall / Corridor,Piece,5-8 Years,Active
+FA-FAC-007,የኤሌክትሪክ የወለል ማጽጃ (Commercial Vacuum Cleaner),Safety & Facility (ደህንነት እና ጥገና),Housekeeping (ጽዳት ክፍል),Piece,4-5 Years,Active
+FA-FAC-008,የአልሙኒየም መሰላል (Aluminum Extension Ladder),Safety & Facility (ደህንነት እና ጥገና),Maintenance / Store (ጥገና),Piece,8-10 Years,Active

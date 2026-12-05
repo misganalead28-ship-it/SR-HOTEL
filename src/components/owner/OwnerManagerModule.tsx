@@ -1,0 +1,3699 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BarChart3,
+  Boxes,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Download,
+  Edit3,
+  FileCheck2,
+  KeyRound,
+  PackagePlus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { useHotel } from '../../context/HotelContext';
+import {
+  AppModule,
+  Employee,
+  PaymentMethod,
+  PermissionCapabilityKey,
+  UserRole,
+} from '../../types/hotel';
+import { computeThreeWayAuditSummary } from '../../utils/bonoUtils';
+import {
+  formatDisplayDate,
+  formatETB,
+  formatMonthLabel,
+  getTodayISO,
+  toEthiopianDate,
+} from '../../utils/ethiopianCalendar';
+import { exportToCSV } from '../../utils/exportUtils';
+import {
+  ROLE_DISPLAY_META,
+  ROLE_PERMISSION_DEFAULTS,
+  hasDuplicatePaymentReference,
+  isDigitalBankMethod,
+} from '../../utils/staffHelpers';
+import { PrintHeader } from '../common/PrintHeader';
+import { TableExportBar } from '../common/TableExportBar';
+import { BonoHandoverPanel } from '../common/BonoHandoverPanel';
+
+type PeriodGranularity = 'day' | 'month' | 'year';
+type InfoDomain =
+  | 'all'
+  | 'income'
+  | 'expenses'
+  | 'bonos'
+  | 'store'
+  | 'crates'
+  | 'assets'
+  | 'credit_handovers'
+  | 'payroll_loans';
+
+const SUPPLIER_PRESETS = [
+  'Local Market (Aleta Wondo)',
+  'BGI Ethiopia',
+  'East Africa Bottling',
+  'Habesha Breweries',
+  'Sidama Coffee Cooperative',
+  'Hawassa Wholesale',
+];
+
+const PAYMENT_OPTIONS: PaymentMethod[] = ['Cash', 'Bank Transfer', 'Telebirr', 'CBE Birr'];
+
+export const OwnerManagerModule: React.FC = () => {
+  const {
+    db,
+    t,
+    language,
+    calendarMode,
+    permissions,
+    activeUser,
+    registerHeaderTasks,
+    activeTaskId,
+    setActiveTaskId,
+    createStorePurchase,
+    confirmStoreReconciliation,
+    fulfillRequisition,
+    rejectRequisition,
+    approvePayrollRun,
+    acknowledgeFinanceSubmission,
+    markMenuUnavailableToday,
+    saveRolePermissionConfig,
+    updateSystemUser,
+    addSystemUser,
+    deleteSystemUser,
+    addEmployee,
+    updateEmployeeStatus,
+    deleteEmployee,
+  } = useHotel();
+
+  const todayISO = getTodayISO();
+
+  // Complete Info Center LOV State (Day / Month / Year + Domain)
+  const [granularity, setGranularity] = useState<PeriodGranularity>('day');
+  const [selectedPeriod, setSelectedPeriod] = useState<string>(todayISO);
+  const [infoDomain, setInfoDomain] = useState<InfoDomain>('all');
+
+  // Stock-In Purchase form state (LOV + buttons)
+  const [selectedItemId, setSelectedItemId] = useState(db.inventory[0]?.id ?? '');
+  const [qty, setQty] = useState('1');
+  const [unitCost, setUnitCost] = useState('');
+  const [supplier, setSupplier] = useState(SUPPLIER_PRESETS[0]);
+  const [invoiceNo, setInvoiceNo] = useState('');
+  const [postExpense, setPostExpense] = useState(true);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
+
+  // Feedback, locks & single-view sub-tabs
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [stockSubView, setStockSubView] = useState<'purchase' | 'monitor' | 'qr_avail'>('purchase');
+  const [auditSubView, setAuditSubView] = useState<'three_way' | 'store' | 'finance'>('three_way');
+  const [qrMenuSearch, setQrMenuSearch] = useState('');
+  const [stockSearch, setStockSearch] = useState('');
+  const [staffSubTab, setStaffSubTab] = useState<'rights' | 'accounts' | 'employees'>('rights');
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editUsername, setEditUsername] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+  const [editPin, setEditPin] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('cashier');
+  const [editUserName, setEditUserName] = useState('');
+  const [editCustomModules, setEditCustomModules] = useState<AppModule[]>([]);
+  const [staffModalFeedback, setStaffModalFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
+
+  useEffect(() => {
+    setStockSubView('purchase');
+    setAuditSubView('three_way');
+    setStaffSubTab('rights');
+    setInfoDomain('all');
+    setEditingUserId(null);
+    setConfirmDeleteUserId(null);
+    setConfirmDeleteEmp(null);
+    setFeedback(null);
+    setStaffModalFeedback(null);
+  }, [activeTaskId]);
+
+  // Role Rights & Passwords Matrix State
+  const [matrixRole, setMatrixRole] = useState<UserRole>('cashier');
+  const [matrixActive, setMatrixActive] = useState(true);
+  const [matrixModules, setMatrixModules] = useState<AppModule[]>(
+    ROLE_DISPLAY_META.cashier.defaultModules
+  );
+  const [matrixCaps, setMatrixCaps] = useState<Record<PermissionCapabilityKey, boolean>>(
+    ROLE_PERMISSION_DEFAULTS.cashier
+  );
+  const [matrixNewPassword, setMatrixNewPassword] = useState('');
+
+  // Employee Register / Delete state (Owner/Manager)
+  const [empCode, setEmpCode] = useState('');
+  const [empName, setEmpName] = useState('');
+  const [empAmName, setEmpAmName] = useState('');
+  const [empRoleTitle, setEmpRoleTitle] = useState('Cashier');
+  const [empDept, setEmpDept] = useState<Employee['department']>('Finance & Store');
+  const [empSalary, setEmpSalary] = useState('');
+  const [confirmDeleteEmp, setConfirmDeleteEmp] = useState<{
+    id: string;
+    name: string;
+    code: string;
+  } | null>(null);
+
+  const runLocked = (key: string, fn: () => void) => {
+    if (busyKey !== null) return;
+    setBusyKey(key);
+    try {
+      fn();
+    } finally {
+      window.setTimeout(() => {
+        setBusyKey((curr) => (curr === key ? null : curr));
+      }, 350);
+    }
+  };
+
+  const runAsyncLocked = async <T,>(key: string, fn: () => Promise<T>): Promise<T | undefined> => {
+    if (busyKey !== null) return undefined;
+    setBusyKey(key);
+    try {
+      return await fn();
+    } finally {
+      setBusyKey((curr) => (curr === key ? null : curr));
+    }
+  };
+
+  const loadRoleIntoMatrix = (role: UserRole) => {
+    setMatrixRole(role);
+    const existing = db.rolePermissions?.find((r) => r.role === role);
+    setMatrixActive(existing ? existing.active : true);
+    setMatrixModules(
+      existing?.modules?.length ? [...existing.modules] : [...ROLE_DISPLAY_META[role].defaultModules]
+    );
+    setMatrixCaps({
+      ...ROLE_PERMISSION_DEFAULTS[role],
+      ...(existing?.capabilities ?? {}),
+    });
+    setMatrixNewPassword('');
+  };
+
+  useEffect(() => {
+    const existing = db.rolePermissions?.find((r) => r.role === matrixRole);
+    if (existing) {
+      setMatrixActive(existing.active);
+      setMatrixModules(
+        existing.modules?.length ? [...existing.modules] : [...ROLE_DISPLAY_META[matrixRole].defaultModules]
+      );
+      setMatrixCaps({
+        ...ROLE_PERMISSION_DEFAULTS[matrixRole],
+        ...(existing.capabilities ?? {}),
+      });
+    }
+  }, [db.rolePermissions, matrixRole]);
+
+  const selectedItem = useMemo(
+    () => db.inventory.find((i) => i.id === selectedItemId) ?? db.inventory[0],
+    [db.inventory, selectedItemId]
+  );
+
+  const pendingReconciliations = useMemo(
+    () => db.storeReconciliations.filter((r) => r.status === 'Pending Confirmation'),
+    [db.storeReconciliations]
+  );
+
+  const pendingOwnerReqs = useMemo(
+    () =>
+      db.requisitions.filter(
+        (r) => r.status === 'Pending' && (r.requestTarget === 'owner' || r.department === 'Main Store')
+      ),
+    [db.requisitions]
+  );
+
+  const pendingPayrolls = useMemo(
+    () => db.payrollRuns.filter((p) => p.approvalStatus !== 'Approved'),
+    [db.payrollRuns]
+  );
+
+  const pendingFinanceSubs = useMemo(
+    () => db.financeSubmissions.filter((f) => f.status === 'Submitted to Owner'),
+    [db.financeSubmissions]
+  );
+
+  const pendingPurchasesCount = useMemo(
+    () => db.storePurchases.filter((p) => p.status === 'Pending Store Receipt').length,
+    [db.storePurchases]
+  );
+
+  const threeWayToday = useMemo(
+    () =>
+      computeThreeWayAuditSummary({
+        date: todayISO,
+        bonoHandoverEntries: db.bonoHandoverEntries,
+        barSales: db.barSales,
+        kitchenBonos: db.kitchenBonos,
+        transactions: db.transactions,
+      }),
+    [todayISO, db.bonoHandoverEntries, db.barSales, db.kitchenBonos, db.transactions]
+  );
+
+  const pendingApprovalsCount =
+    pendingReconciliations.length + pendingOwnerReqs.length + pendingFinanceSubs.length;
+
+  useEffect(() => {
+    const tasks = [
+      {
+        id: 'stock_in',
+        label: language === 'am' ? 'ዕቃ ማስገባት (Stock-In)' : 'Stock-In & Purchases',
+        badge: pendingPurchasesCount > 0 ? pendingPurchasesCount : undefined,
+      },
+      {
+        id: 'issue_bono',
+        label: language === 'am' ? 'የቦኖ ፍሎት መስጠት' : 'Issue Bono Float',
+      },
+      {
+        id: 'audit_reconcile',
+        label: language === 'am' ? 'ማረጋገጫ እና ርክክብ' : 'Approvals & Reconciliations',
+        badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+      },
+      {
+        id: 'payroll',
+        label: language === 'am' ? 'ደሞዝ ማጽደቅ' : 'Approve Payroll',
+        badge: pendingPayrolls.length > 0 ? pendingPayrolls.length : undefined,
+      },
+      {
+        id: 'complete_info',
+        label: language === 'am' ? 'የተሟላ መረጃ (ቀን/ወር/ዓመት)' : 'Complete Info (Day/Month/Year)',
+      },
+      ...(permissions.canManageUsers
+        ? [
+            {
+              id: 'staff_passwords',
+              label: language === 'am' ? 'ሰራተኞች እና ይለፍ ቃል' : 'Staff, Roles & Passwords',
+            },
+          ]
+        : []),
+    ];
+    registerHeaderTasks('owner_manager', tasks, 'stock_in');
+  }, [
+    registerHeaderTasks,
+    language,
+    pendingPurchasesCount,
+    pendingApprovalsCount,
+    pendingPayrolls.length,
+    permissions.canManageUsers,
+  ]);
+
+  const currentTask = activeTaskId || 'stock_in';
+
+  const stockMonitorRows = useMemo(() => {
+    const inMap = new Map<string, number>();
+    const outMap = new Map<string, number>();
+    db.movements.forEach((m) => {
+      if (m.type === 'stock_in') {
+        inMap.set(m.itemId, (inMap.get(m.itemId) ?? 0) + m.quantity);
+      } else {
+        outMap.set(m.itemId, (outMap.get(m.itemId) ?? 0) + m.quantity);
+      }
+    });
+
+    return db.inventory
+      .filter((item) => {
+        if (!stockSearch.trim()) return true;
+        const q = stockSearch.toLowerCase();
+        return (
+          item.name.toLowerCase().includes(q) ||
+          item.amharicName.toLowerCase().includes(q) ||
+          item.sku.toLowerCase().includes(q)
+        );
+      })
+      .map((item) => ({
+        ...item,
+        totalIn: inMap.get(item.id) ?? 0,
+        totalOut: outMap.get(item.id) ?? 0,
+      }));
+  }, [db.inventory, db.movements, stockSearch]);
+
+  // =========================================================================
+  // OWNER COMPLETE INFORMATION CENTER (LOV: BY DAY / BY MONTH / BY YEAR)
+  // =========================================================================
+  const periodOptions = useMemo(() => {
+    const dateSet = new Set<string>([todayISO]);
+    db.transactions.forEach((t) => t.date && dateSet.add(t.date.slice(0, 10)));
+    db.storePurchases.forEach((p) => p.date && dateSet.add(p.date.slice(0, 10)));
+    db.movements.forEach((m) => m.date && dateSet.add(m.date.slice(0, 10)));
+    db.barSales.forEach((b) => b.date && dateSet.add(b.date.slice(0, 10)));
+    db.kitchenBonos.forEach((k) => k.date && dateSet.add(k.date.slice(0, 10)));
+    db.bottleReturns.forEach((br) => br.date && dateSet.add(br.date.slice(0, 10)));
+    db.cashierHandovers.forEach((ch) => ch.date && dateSet.add(ch.date.slice(0, 10)));
+    db.financeSubmissions.forEach((fs) => fs.date && dateSet.add(fs.date.slice(0, 10)));
+    db.storeReconciliations.forEach((sr) => sr.date && dateSet.add(sr.date.slice(0, 10)));
+    db.payrollRuns.forEach((pr) => pr.processedDate && dateSet.add(pr.processedDate.slice(0, 10)));
+    db.loans.forEach((ln) => ln.issuedDate && dateSet.add(ln.issuedDate.slice(0, 10)));
+
+    const days = Array.from(dateSet)
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort((a, b) => b.localeCompare(a));
+
+    const months = Array.from(
+      new Set([
+        todayISO.slice(0, 7),
+        ...days.map((d) => d.slice(0, 7)),
+        ...db.payrollRuns.map((pr) => pr.monthKey).filter((m) => /^\d{4}-\d{2}$/.test(m)),
+      ])
+    ).sort((a, b) => b.localeCompare(a));
+
+    const years = Array.from(
+      new Set([todayISO.slice(0, 4), ...months.map((m) => m.slice(0, 4))])
+    ).sort((a, b) => b.localeCompare(a));
+
+    return { days, months, years };
+  }, [db, todayISO]);
+
+  const handleGranularityChange = (next: PeriodGranularity) => {
+    setGranularity(next);
+    if (next === 'day') setSelectedPeriod(todayISO);
+    else if (next === 'month') setSelectedPeriod(todayISO.slice(0, 7));
+    else setSelectedPeriod(todayISO.slice(0, 4));
+  };
+
+  const matchesSelectedPeriod = useMemo(() => {
+    return (dateStr?: string) => {
+      if (!dateStr) return selectedPeriod === 'ALL';
+      if (selectedPeriod === 'ALL') return true;
+      if (granularity === 'day') return dateStr.slice(0, 10) === selectedPeriod;
+      if (granularity === 'month') return dateStr.slice(0, 7) === selectedPeriod;
+      return dateStr.slice(0, 4) === selectedPeriod;
+    };
+  }, [granularity, selectedPeriod]);
+
+  const selectedPeriodLabel = useMemo(() => {
+    if (selectedPeriod === 'ALL') {
+      return language === 'am' ? 'ሁሉም የተመዘገቡ ጊዜያት' : 'All Recorded Periods';
+    }
+    if (granularity === 'day') {
+      return formatDisplayDate(selectedPeriod, calendarMode, language);
+    }
+    if (granularity === 'month') {
+      return formatMonthLabel(selectedPeriod, calendarMode, language);
+    }
+    const et = toEthiopianDate(`${selectedPeriod}-06-01`);
+    return `${selectedPeriod} (${et.year} ${language === 'am' ? 'ዓ.ም' : 'E.C.'})`;
+  }, [selectedPeriod, granularity, calendarMode, language]);
+
+  const completeReportData = useMemo(() => {
+    const txs = db.transactions.filter((t) => matchesSelectedPeriod(t.date));
+    const incomeTxs = txs.filter((t) => t.type === 'income' && t.status !== 'Rejected');
+    const expenseTxs = txs.filter((t) => t.type === 'expense' && t.status !== 'Rejected');
+
+    const totalIncome = incomeTxs.reduce((s, t) => s + t.amount, 0);
+    const unsettledCredit = incomeTxs
+      .filter((t) => t.isCredit && !t.creditSettled)
+      .reduce((s, t) => s + t.amount, 0);
+    const cashDigitalIncome = totalIncome - unsettledCredit;
+
+    const totalExpenses = expenseTxs.reduce((s, t) => s + t.amount, 0);
+    const netBalance = totalIncome - totalExpenses;
+
+    const purchases = db.storePurchases.filter((p) => matchesSelectedPeriod(p.date));
+    const purchasesTotal = purchases.reduce((s, p) => s + p.totalCost, 0);
+
+    const periodBarSales = db.barSales.filter((b) => matchesSelectedPeriod(b.date));
+    const periodKitchenBonos = db.kitchenBonos.filter((k) => matchesSelectedPeriod(k.date));
+
+    const validBar = periodBarSales.filter((b) => !b.voided && b.cashierStatus !== 'Voided');
+    const validKitchen = periodKitchenBonos.filter(
+      (k) => !k.voided && k.cashierStatus !== 'Voided'
+    );
+    const barTotal = validBar.reduce((s, b) => s + b.totalAmount, 0);
+    const kitchenTicketTotal = validKitchen
+      .filter((k) => (k.ticketType ?? 'kitchen_ticket') === 'kitchen_ticket')
+      .reduce((s, k) => s + k.totalAmount, 0);
+    const butcheryTotal = validKitchen
+      .filter((k) => k.ticketType === 'butchery_bono')
+      .reduce((s, k) => s + k.totalAmount, 0);
+    const jebenaTotal = validKitchen
+      .filter((k) => k.ticketType === 'jebena_buna')
+      .reduce((s, k) => s + k.totalAmount, 0);
+    const voidedCount =
+      periodBarSales.filter((b) => b.voided || b.cashierStatus === 'Voided').length +
+      periodKitchenBonos.filter((k) => k.voided || k.cashierStatus === 'Voided').length;
+
+    const movements = db.movements.filter((m) => matchesSelectedPeriod(m.date));
+    const stockInVal = movements
+      .filter((m) => m.type === 'stock_in')
+      .reduce((s, m) => s + m.totalValue, 0);
+    const stockOutVal = movements
+      .filter((m) => m.type === 'stock_out')
+      .reduce((s, m) => s + m.totalValue, 0);
+
+    const consumableItems = db.inventory.filter((i) => i.category !== 'fixed_assets');
+    const consumableStockValue = consumableItems.reduce((s, i) => s + i.quantity * i.wacCost, 0);
+
+    const fixedAssets = db.inventory.filter((i) => i.category === 'fixed_assets');
+    const fixedAssetsValue = fixedAssets.reduce((s, a) => s + a.quantity * a.wacCost, 0);
+    const fixedAssetsRepair = fixedAssets.filter(
+      (a) => (a.assetStatus ?? 'Active') === 'Under Repair'
+    ).length;
+
+    const bottleEntries = db.bottleReturns.filter((b) => matchesSelectedPeriod(b.date));
+    const openCrates = db.bottleReturns
+      .filter((b) => b.unit === 'Crate' && (b.returnStatus ?? 'Pending') !== 'Full Return')
+      .reduce((s, b) => s + Math.max(0, b.quantity - (b.returnedQty ?? 0)), 0);
+    const openBottles = db.bottleReturns
+      .filter((b) => b.unit === 'Bottle' && (b.returnStatus ?? 'Pending') !== 'Full Return')
+      .reduce((s, b) => s + Math.max(0, b.quantity - (b.returnedQty ?? 0)), 0);
+
+    const handovers = db.cashierHandovers.filter((h) => matchesSelectedPeriod(h.date));
+    const financeSubs = db.financeSubmissions.filter((f) => matchesSelectedPeriod(f.date));
+    const reconciliations = db.storeReconciliations.filter((r) => matchesSelectedPeriod(r.date));
+
+    const payrolls = db.payrollRuns.filter(
+      (p) => matchesSelectedPeriod(p.processedDate) || matchesSelectedPeriod(p.monthKey)
+    );
+    const payrollNetTotal = payrolls.reduce((s, p) => s + p.totalNetPay, 0);
+
+    const periodLoans = db.loans.filter((l) => matchesSelectedPeriod(l.issuedDate));
+    const activeLoanBalance = db.loans
+      .filter((l) => l.status === 'Active')
+      .reduce((s, l) => s + l.remainingBalance, 0);
+
+    return {
+      incomeTxs,
+      expenseTxs,
+      totalIncome,
+      cashDigitalIncome,
+      unsettledCredit,
+      totalExpenses,
+      netBalance,
+      purchases,
+      purchasesTotal,
+      periodBarSales,
+      periodKitchenBonos,
+      barTotal,
+      kitchenTicketTotal,
+      butcheryTotal,
+      jebenaTotal,
+      totalBonoValue: barTotal + kitchenTicketTotal + butcheryTotal + jebenaTotal,
+      totalBonoCount: validBar.length + validKitchen.length,
+      voidedCount,
+      movements,
+      stockInVal,
+      stockOutVal,
+      consumableItems,
+      consumableStockValue,
+      fixedAssets,
+      fixedAssetsValue,
+      fixedAssetsRepair,
+      bottleEntries,
+      openCrates,
+      openBottles,
+      handovers,
+      financeSubs,
+      reconciliations,
+      payrolls,
+      payrollNetTotal,
+      periodLoans,
+      activeLoanBalance,
+    };
+  }, [db, matchesSelectedPeriod]);
+
+  const handleSelectItem = (id: string) => {
+    setSelectedItemId(id);
+    const found = db.inventory.find((i) => i.id === id);
+    if (found && found.wacCost > 0) {
+      setUnitCost(String(found.wacCost));
+    }
+  };
+
+  const purchaseDupCheck = useMemo(() => {
+    if (!postExpense) return { duplicate: false };
+    return hasDuplicatePaymentReference(
+      invoiceNo,
+      paymentMethod,
+      db.transactions,
+      db.bonoHandoverEntries
+    );
+  }, [postExpense, invoiceNo, paymentMethod, db.transactions, db.bonoHandoverEntries]);
+
+  const handleStockInPurchase = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedItem) return;
+    if (purchaseDupCheck.duplicate) {
+      setFeedback({
+        ok: false,
+        text:
+          language === 'am'
+            ? `የባንክ/ቴሌብር ሪፈረንስ "${invoiceNo.trim()}" ቀደም ብሎ ተመዝግቧል (${purchaseDupCheck.existingSource ?? ''})።`
+            : `Duplicate Bank/Telebirr reference "${invoiceNo.trim()}" already used (${purchaseDupCheck.existingSource ?? ''}).`,
+      });
+      return;
+    }
+    runLocked('stock_in_purchase', () => {
+      const qNum = Number(qty);
+      const cNum = Number(unitCost || selectedItem.wacCost || 0);
+      const res = createStorePurchase({
+        itemId: selectedItem.id,
+        quantity: qNum,
+        unitCost: cNum,
+        supplierName: supplier,
+        invoiceNumber: invoiceNo.trim() || undefined,
+        date: todayISO,
+        postExpenseToFinance: postExpense,
+        paymentMethod,
+      });
+      if (!res.ok) {
+        setFeedback({ ok: false, text: res.error ?? 'Failed to record purchase.' });
+        return;
+      }
+      setFeedback({
+        ok: true,
+        text:
+          language === 'am'
+            ? `${qNum} ${selectedItem.unit} ${selectedItem.amharicName || selectedItem.name} ወደ ስቶር ርክክብ ተልኳል።`
+            : `Sent ${qNum} ${selectedItem.unit} of ${selectedItem.name} to Storekeeper for receipt.`,
+      });
+      setQty('1');
+      setInvoiceNo('');
+    });
+  };
+
+  const exportCompletePeriodCsv = () => {
+    exportToCSV(
+      `owner-complete-report-${granularity}-${selectedPeriod}`,
+      ['Section', 'Record Count', 'Total Value / Balance (ETB)', 'Details'],
+      [
+        [
+          'Income & Collected Sales',
+          completeReportData.incomeTxs.length,
+          completeReportData.totalIncome,
+          `Cash/Digital: ${completeReportData.cashDigitalIncome} · Unsettled Credit: ${completeReportData.unsettledCredit}`,
+        ],
+        [
+          'Expenses',
+          completeReportData.expenseTxs.length,
+          completeReportData.totalExpenses,
+          `Net Balance: ${completeReportData.netBalance}`,
+        ],
+        [
+          'Store Purchases',
+          completeReportData.purchases.length,
+          completeReportData.purchasesTotal,
+          'Owner purchases sent to Store',
+        ],
+        [
+          '4-Stream Bonos (Bar, Kitchen, Butchery, Jebena)',
+          completeReportData.totalBonoCount,
+          completeReportData.totalBonoValue,
+          `Bar: ${completeReportData.barTotal} | Kitchen: ${completeReportData.kitchenTicketTotal} | Butchery: ${completeReportData.butcheryTotal} | Jebena: ${completeReportData.jebenaTotal} | Voids: ${completeReportData.voidedCount}`,
+        ],
+        [
+          'Store Stock Movements & Balance',
+          completeReportData.movements.length,
+          completeReportData.consumableStockValue,
+          `Period In: ${completeReportData.stockInVal} | Period Out: ${completeReportData.stockOutVal}`,
+        ],
+        [
+          'Empty Crates & Bottles',
+          completeReportData.bottleEntries.length,
+          0,
+          `Open Crates: ${completeReportData.openCrates} | Open Bottles: ${completeReportData.openBottles}`,
+        ],
+        [
+          'Fixed Assets Register',
+          completeReportData.fixedAssets.length,
+          completeReportData.fixedAssetsValue,
+          `Under Repair: ${completeReportData.fixedAssetsRepair}`,
+        ],
+        [
+          'Payroll Runs',
+          completeReportData.payrolls.length,
+          completeReportData.payrollNetTotal,
+          `Active Staff Loan Balance: ${completeReportData.activeLoanBalance}`,
+        ],
+      ]
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      <PrintHeader
+        reportTitle={
+          currentTask === 'complete_info'
+            ? 'Sidama Rediet Hotel — Owner Complete Information Report'
+            : 'Sidama Rediet Hotel — Owner & Manager Operations'
+        }
+        reportSubtitle={
+          currentTask === 'complete_info'
+            ? `${granularity.toUpperCase()}: ${selectedPeriodLabel}`
+            : `As of ${formatDisplayDate(todayISO, calendarMode, language)}`
+        }
+      />
+
+      {feedback && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 no-print ${
+            feedback.ok
+              ? 'bg-[#ECFDF5] border-emerald-200 text-[#2E5A3D]'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)} className="cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {currentTask === '__summary__' && (
+        <div className="bg-white border border-amber-200 rounded-xl p-6 space-y-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-amber-100">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                {language === 'am' ? 'የባለቤት / ሥራ አስኪያጅ ማጠቃለያ' : 'Owner & Manager Workspace Summary'}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {language === 'am'
+                  ? 'ከላይ ያሉትን ቁልፎች ወይም ከታች ያሉትን አቋራጮች በመጫን አንድ ተግባር ይክፈቱ።'
+                  : 'Select a Header button or quick action below to focus on a single task.'}
+              </p>
+            </div>
+            <span className="font-mono text-xs font-bold text-[#4D7C5B]">
+              {formatDisplayDate(todayISO, calendarMode, language)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3.5">
+              <div className="text-[11px] font-semibold text-amber-900">
+                {language === 'am' ? 'የሚጠብቁ ግዢዎች' : 'Pending Purchases'}
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-900">
+                {pendingPurchasesCount}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3.5">
+              <div className="text-[11px] font-semibold text-slate-600">
+                {language === 'am' ? 'ማረጋገጫ የሚጠብቁ' : 'Pending Approvals'}
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold tabular-nums text-[#D97706]">
+                {pendingApprovalsCount}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3.5">
+              <div className="text-[11px] font-semibold text-slate-600">
+                {language === 'am' ? 'ደሞዝ ማጽደቅ' : 'Pending Payrolls'}
+              </div>
+              <div className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-900">
+                {pendingPayrolls.length}
+              </div>
+            </div>
+            <div className="rounded-lg border border-emerald-200 bg-[#ECFDF5] p-3.5">
+              <div className="text-[11px] font-semibold text-[#2E5A3D]">
+                {language === 'am' ? 'የዛሬ 3-መንገድ ኦዲት' : 'Today 3-Way Audit'}
+              </div>
+              <div className="mt-1 text-sm font-bold text-slate-900">
+                {threeWayToday.isBalanced
+                  ? language === 'am'
+                    ? 'ሚዛኑ ትክክል ነው'
+                    : 'Balanced'
+                  : formatETB(threeWayToday.discrepancyRevenueVsDropBox)}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1">
+            {(
+              [
+                { id: 'stock_in', label: language === 'am' ? 'ዕቃ ማስገባት (Stock-In)' : 'Stock-In & Purchases' },
+                { id: 'issue_bono', label: language === 'am' ? 'የቦኖ ፍሎት መስጠት' : 'Issue Bono Float' },
+                { id: 'audit_reconcile', label: language === 'am' ? 'ማረጋገጫ እና ርክክብ' : 'Approvals & Reconciliations' },
+                { id: 'payroll', label: language === 'am' ? 'ደሞዝ ማጽደቅ' : 'Approve Payroll' },
+                { id: 'complete_info', label: language === 'am' ? 'የተሟላ መረጃ' : 'Complete Info' },
+                ...(permissions.canManageUsers
+                  ? [{ id: 'staff_passwords', label: language === 'am' ? 'ሰራተኞች እና ይለፍ ቃል' : 'Staff, Roles & Passwords' }]
+                  : []),
+              ] as const
+            ).map((btn) => (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => setActiveTaskId(btn.id)}
+                className="px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50/70 hover:bg-amber-100 text-xs font-bold text-amber-950 cursor-pointer"
+              >
+                {btn.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TASK 1: STOCK-IN & PURCHASES (SINGLE-VIEW IN-PLACE REPLACEMENT)     */}
+      {/* =================================================================== */}
+      {currentTask === 'stock_in' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-amber-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStockSubView('purchase')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer transition-colors ${
+                  stockSubView === 'purchase'
+                    ? 'bg-[#D97706] text-white border-[#D97706]'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+                }`}
+              >
+                <PackagePlus className="w-3.5 h-3.5" />
+                <span>{language === 'am' ? 'ወደ ስቶር ዕቃ ማስገባት' : 'Stock-In Purchase'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockSubView('monitor')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer transition-colors ${
+                  stockSubView === 'monitor'
+                    ? 'bg-[#D97706] text-white border-[#D97706]'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+                }`}
+              >
+                <Boxes className="w-3.5 h-3.5" />
+                <span>{language === 'am' ? 'የስቶር ስቶክ ክትትል' : 'Monitor Store Stock'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockSubView('qr_avail')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer transition-colors ${
+                  stockSubView === 'qr_avail'
+                    ? 'bg-[#4D7C5B] text-white border-[#4D7C5B]'
+                    : 'bg-[#ECFDF5] text-[#2E5A3D] border-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
+                <span>{language === 'am' ? 'የዛሬ QR ሜኑ ሁኔታ' : 'QR Menu Availability Today'}</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-mono text-slate-600 tabular-nums">
+                {db.storePurchases.length} {language === 'am' ? 'ግዢ' : 'POs'} · {pendingPurchasesCount}{' '}
+                {language === 'am' ? 'በመጠባበቅ' : 'pending'}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  exportToCSV(
+                    `store-purchases-${todayISO}`,
+                    ['Date', 'Item', 'Quantity', 'Unit', 'Total Cost (ETB)', 'Supplier', 'Status'],
+                    db.storePurchases.map((p) => [
+                      p.date,
+                      p.itemName,
+                      p.quantity,
+                      p.unit,
+                      p.totalCost,
+                      p.supplierName,
+                      p.status,
+                    ])
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-amber-200 hover:bg-amber-50 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5 text-[#D97706]" />
+                <span>{language === 'am' ? 'ግዢዎች CSV' : 'Purchases CSV'}</span>
+              </button>
+            </div>
+          </div>
+
+          {stockSubView === 'qr_avail' && (
+            <div className="bg-white border border-amber-200 rounded-xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] no-print">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-100">
+                <div>
+                  <div className="text-sm font-bold text-slate-900">
+                    {language === 'am'
+                      ? 'የዛሬ QR ሜኑ አቅርቦት መቆጣጠሪያ'
+                      : 'QR Menu "Unavailable Today" Quick Toggles'}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    {language === 'am'
+                      ? 'ዋጋና ስም ሳይቀይሩ የጨረሱ ምግቦችን ወይም መጠጦችን ለዛሬ ብቻ ያጥፉ።'
+                      : 'Temporarily mark sold-out QR menu items as unavailable for today without altering prices.'}
+                  </p>
+                </div>
+                <input
+                  type="text"
+                  value={qrMenuSearch}
+                  onChange={(e) => setQrMenuSearch(e.target.value)}
+                  placeholder={language === 'am' ? 'ሜኑ ፈልግ...' : 'Search menu item...'}
+                  className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg w-56"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-96 overflow-y-auto text-xs">
+                {db.menuItems
+                  .filter((m) => {
+                    const s = qrMenuSearch.trim().toLowerCase();
+                    if (!s) return true;
+                    return (
+                      m.name.toLowerCase().includes(s) ||
+                      m.amharicName.toLowerCase().includes(s) ||
+                      m.code.toLowerCase().includes(s)
+                    );
+                  })
+                  .map((item) => {
+                    const isOutToday = !item.available || item.unavailableDate === todayISO;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-2 ${
+                          isOutToday
+                            ? 'bg-rose-50/70 border-rose-200'
+                            : 'bg-slate-50/60 border-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">
+                            {language === 'am' ? item.amharicName || item.name : item.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono">
+                            {item.code} · {formatETB(item.price, false)} ETB
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            runLocked(`qr-toggle-${item.id}`, () => {
+                              markMenuUnavailableToday(item.id);
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold border cursor-pointer shrink-0 disabled:opacity-50 ${
+                            isOutToday
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'bg-white text-rose-700 border-rose-300 hover:bg-rose-50'
+                          }`}
+                        >
+                          {isOutToday
+                            ? language === 'am'
+                              ? 'አለ / አብራ'
+                              : 'Available'
+                            : language === 'am'
+                            ? 'ለዛሬ አልቋል'
+                            : 'Out Today'}
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
+          {stockSubView === 'monitor' && (
+            <div className="bg-white border border-amber-200 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
+              <div className="px-5 py-3.5 bg-amber-50/60 border-b border-amber-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Boxes className="w-5 h-5 text-[#D97706]" />
+                  <h2 className="text-sm font-bold text-slate-900">
+                    {language === 'am'
+                      ? 'የስቶር ስቶክ ገቢ፣ ወጪ እና ቀሪ (Store Stock Monitor)'
+                      : 'Store Stock Monitoring (Stock-In · Stock-Out · Remaining)'}
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={stockSearch}
+                      onChange={(e) => setStockSearch(e.target.value)}
+                      placeholder={language === 'am' ? 'እቃ ፈልግ...' : 'Search item...'}
+                      className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <TableExportBar
+                    onExportCsv={() =>
+                      exportToCSV(
+                        `store-stock-monitor-${todayISO}`,
+                        ['Item', 'Unit', 'Stock-In', 'Stock-Out', 'Main Store Bal', 'Value (ETB)'],
+                        stockMonitorRows.map((r) => [
+                          r.name,
+                          r.unit,
+                          r.totalIn,
+                          r.totalOut,
+                          r.quantity,
+                          r.quantity * r.wacCost,
+                        ])
+                      )
+                    }
+                  />
+                </div>
+              </div>
+              <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Item</th>
+                      <th className="py-2.5 px-4 text-right">Stock-In</th>
+                      <th className="py-2.5 px-4 text-right">Stock-Out</th>
+                      <th className="py-2.5 px-4 text-right">Main Store Bal</th>
+                      <th className="py-2.5 px-4 text-right">Value (ETB)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {stockMonitorRows.map((row) => (
+                      <tr key={row.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">
+                          {language === 'am' ? row.amharicName || row.name : row.name}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-700">
+                          +{row.totalIn} {row.unit}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-rose-700">
+                          -{row.totalOut} {row.unit}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-slate-950">
+                          {row.quantity} {row.unit}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {formatETB(row.quantity * row.wacCost)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {stockSubView === 'purchase' && (
+            <form
+              onSubmit={handleStockInPurchase}
+              className="bg-white border border-amber-200 rounded-xl p-5 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] max-w-3xl"
+            >
+              <div className="flex items-center gap-2.5 pb-3 border-b border-amber-100">
+                <PackagePlus className="w-5 h-5 text-[#D97706]" />
+                <h2 className="text-base font-bold text-slate-900">
+                  {language === 'am'
+                    ? 'ወደ ስቶር ዕቃ ማስገባት (Stock-In)'
+                    : 'Stock-In Purchase to Store'}
+                </h2>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {language === 'am' ? 'እቃ ይምረጡ (LOV)' : 'Select Item (LOV)'}
+                  </label>
+                  <select
+                    value={selectedItem?.id ?? ''}
+                    onChange={(e) => handleSelectItem(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    {db.inventory.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {language === 'am' ? item.amharicName || item.name : item.name} ({item.unit}) —
+                        Bal: {item.quantity}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      {language === 'am' ? 'ብዛት (Qty)' : 'Quantity'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={qty}
+                      onChange={(e) => setQty(e.target.value)}
+                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg font-mono text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      {language === 'am' ? 'መለኪያ' : 'Unit'}
+                    </label>
+                    <div className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm font-semibold text-slate-700 truncate">
+                      {selectedItem?.unit ?? 'Unit'}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      {language === 'am' ? 'የአንዱ ዋጋ (ETB)' : 'Unit Cost (ETB)'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={unitCost}
+                      onChange={(e) => setUnitCost(e.target.value)}
+                      placeholder={String(selectedItem?.wacCost || 100)}
+                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg font-mono text-sm tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {language === 'am' ? 'አቅራቢ (Supplier)' : 'Supplier (LOV)'}
+                  </label>
+                  <select
+                    value={supplier}
+                    onChange={(e) => setSupplier(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm"
+                  >
+                    {SUPPLIER_PRESETS.map((sup) => (
+                      <option key={sup} value={sup}>
+                        {sup}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 items-center">
+                  <input
+                    type="text"
+                    value={invoiceNo}
+                    onChange={(e) => setInvoiceNo(e.target.value)}
+                    placeholder={language === 'am' ? 'ደረሰኝ ቁጥር (አማራጭ)' : 'Invoice # (Optional)'}
+                    className="px-3 py-2 border border-slate-300 rounded-lg text-xs"
+                  />
+                  <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={postExpense}
+                      onChange={(e) => setPostExpense(e.target.checked)}
+                      className="rounded border-slate-300 text-[#D97706] focus:ring-amber-500"
+                    />
+                    <span>{language === 'am' ? 'ወደ ወጪ መዝግብ' : 'Record Expense in Finance'}</span>
+                  </label>
+                </div>
+
+                {postExpense && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {PAYMENT_OPTIONS.map((pm) => (
+                      <button
+                        key={pm}
+                        type="button"
+                        onClick={() => setPaymentMethod(pm)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                          paymentMethod === pm
+                            ? 'bg-amber-50 text-amber-900 border-[#D97706]'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        {pm}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {postExpense && isDigitalBankMethod(paymentMethod) && purchaseDupCheck.duplicate && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {language === 'am'
+                        ? `ይህ የ${paymentMethod} ሪፈረንስ (${invoiceNo.trim()}) ቀደም ብሎ ተመዝግቧል።`
+                        : `Duplicate ${paymentMethod} reference "${invoiceNo.trim()}" already logged (${purchaseDupCheck.existingSource ?? ''}).`}
+                    </span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busyKey !== null || purchaseDupCheck.duplicate}
+                  className="w-full py-3 bg-[#D97706] hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors cursor-pointer"
+                >
+                  {language === 'am' ? 'ግዢውን ለስቶር ኪፐር ላክ' : 'Confirm Purchase & Send to Store'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TASK 2: ISSUE BONO FLOAT (OWNER -> CASHIER)                         */}
+      {/* =================================================================== */}
+      {currentTask === 'issue_bono' && <BonoHandoverPanel mode="owner" />}
+
+      {/* =================================================================== */}
+      {/* TASK 3: APPROVALS, RECONCILIATIONS & 3-WAY AUDIT (SINGLE-VIEW)     */}
+      {/* =================================================================== */}
+      {currentTask === 'audit_reconcile' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-xl p-2 no-print">
+            <button
+              type="button"
+              onClick={() => setAuditSubView('three_way')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                auditSubView === 'three_way'
+                  ? 'bg-[#D97706] text-white border-[#D97706]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+              }`}
+            >
+              {language === 'am' ? 'ባለ 3-መንገድ ኦዲት' : '3-Way & Drop Box Snapshot'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuditSubView('store')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                auditSubView === 'store'
+                  ? 'bg-[#D97706] text-white border-[#D97706]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+              }`}
+            >
+              <span>{language === 'am' ? 'የስቶር ማተሳሰቢያ እና ጥያቄ' : 'Store Reconciliations & Requests'}</span>
+              {pendingReconciliations.length + pendingOwnerReqs.length > 0 && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                    auditSubView === 'store' ? 'bg-white text-[#D97706]' : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {pendingReconciliations.length + pendingOwnerReqs.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuditSubView('finance')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
+                auditSubView === 'finance'
+                  ? 'bg-[#D97706] text-white border-[#D97706]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
+              }`}
+            >
+              <span>{language === 'am' ? 'ከፋይናንስ የቀረበ ርክክብ' : 'Finance Submissions'}</span>
+              {pendingFinanceSubs.length > 0 && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                    auditSubView === 'finance' ? 'bg-white text-[#D97706]' : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {pendingFinanceSubs.length}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {auditSubView === 'three_way' && (
+            <div className="bg-white border border-amber-200 rounded-xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-amber-100">
+                <div className="flex items-center gap-2.5">
+                  <ShieldCheck className="w-5 h-5 text-[#D97706]" />
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      {language === 'am'
+                        ? 'የዛሬ የቦኖ ሣጥን እና ባለ 3-መንገድ ኦዲት ማጠቃለያ'
+                        : "Today's Drop Box & 3-Way Audit Snapshot"}
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      {language === 'am'
+                        ? 'የካሸር ገቢ = የድሮፕ ቦክስ ቆጠራ = የባር፣ ኪችን እና ጀበና ቡና ዕቃ'
+                        : 'Cashier Collected Revenue vs Locked Drop Box Physical Count vs Bar/Kitchen/Jebena Issued Goods'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTaskId('complete_info')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#2E5A3D] bg-[#ECFDF5] hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  <span>{language === 'am' ? 'ሙሉ ዘገባ እይ' : 'Open Full Reports'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-emerald-200">
+                  <div className="text-[11px] font-semibold text-[#2E5A3D] uppercase">
+                    {language === 'am' ? '1. የካሸር ገቢ' : '1. Cashier Revenue'}
+                  </div>
+                  <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
+                    {formatETB(threeWayToday.cashierTotalRevenue)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
+                    Replenish {formatETB(threeWayToday.cashReplenishTotal + threeWayToday.transferCreditReplenishTotal, false)}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                  <div className="text-[11px] font-semibold text-[#D97706] uppercase">
+                    {language === 'am' ? '2. የድሮፕ ቦክስ ቆጠራ' : '2. Drop Box Physical'}
+                  </div>
+                  <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
+                    {formatETB(threeWayToday.dropBoxPhysicalTotal)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
+                    Bar {formatETB(threeWayToday.dropBoxByStation.Bar, false)} · Kit {formatETB(threeWayToday.dropBoxByStation.Kitchen, false)}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-semibold text-slate-600 uppercase">
+                    {language === 'am' ? '3. የተሰጡ ዕቃዎች' : '3. Issued Goods'}
+                  </div>
+                  <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
+                    {formatETB(threeWayToday.issuedGoodsTotal)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
+                    Jebena {formatETB(threeWayToday.issuedByStation['Jebena Buna'], false)}
+                  </div>
+                </div>
+                <div
+                  className={`p-3.5 rounded-xl border ${
+                    threeWayToday.isBalanced
+                      ? 'bg-[#ECFDF5] border-emerald-200'
+                      : 'bg-rose-50 border-rose-200'
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold uppercase text-slate-700">
+                    {language === 'am' ? 'ሚዛን እና ልዩነት' : '3-Way Status'}
+                  </div>
+                  <div
+                    className={`mt-1 text-sm font-bold ${
+                      threeWayToday.isBalanced ? 'text-[#2E5A3D]' : 'text-rose-700'
+                    }`}
+                  >
+                    {threeWayToday.isBalanced
+                      ? language === 'am'
+                        ? 'ሚዛኑ ትክክል ነው'
+                        : 'Balanced (0 Variance)'
+                      : language === 'am'
+                      ? `ልዩነት: ${formatETB(threeWayToday.discrepancyRevenueVsDropBox)}`
+                      : `Variance: ${formatETB(threeWayToday.discrepancyRevenueVsDropBox)}`}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
+                    Exceptions: {threeWayToday.exceptionCount}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {auditSubView === 'store' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <ClipboardCheck className="w-5 h-5 text-amber-600" />
+                  <h2 className="text-sm font-bold text-slate-950">
+                    {language === 'am'
+                      ? 'ከስቶር ኪፐር ጋር ሂሳብ መተሳሰብ እና ጥያቄዎች'
+                      : 'Storekeeper Reconciliation & Requests'}
+                  </h2>
+                </div>
+                <span className="text-xs font-mono font-bold text-slate-500 tabular-nums">
+                  {pendingReconciliations.length + pendingOwnerReqs.length}
+                </span>
+              </div>
+
+              {pendingReconciliations.length === 0 && pendingOwnerReqs.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4 text-center">
+                  {language === 'am'
+                    ? 'ምንም ያልተረጋገጠ የስቶር ማተሳሰቢያ ወይም ጥያቄ የለም።'
+                    : 'No pending storekeeper reconciliations or replenishment requests.'}
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {pendingReconciliations.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="p-3.5 rounded-lg bg-amber-50/60 border border-amber-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                    >
+                      <div className="space-y-0.5 text-xs">
+                        <div className="font-bold text-slate-950">{rec.periodLabel}</div>
+                        <div className="text-slate-600 tabular-nums">
+                          {rec.submittedBy} · In {formatETB(rec.totalStockInValue)} · Out{' '}
+                          {formatETB(rec.totalStockOutValue)} · System Rem{' '}
+                          <strong className="text-slate-950">
+                            {formatETB(rec.remainingStoreValue)}
+                          </strong>
+                        </div>
+                        {rec.physicalStockValue !== undefined && (() => {
+                          const variance =
+                            rec.varianceAmount ?? rec.physicalStockValue - rec.remainingStoreValue;
+                          return (
+                            <div className="tabular-nums text-slate-700">
+                              {language === 'am' ? 'የተቆጠረ ስቶክ' : 'Physical Count'}:{' '}
+                              <strong className="font-mono text-slate-950">
+                                {formatETB(rec.physicalStockValue)}
+                              </strong>{' '}
+                              · {language === 'am' ? 'ልዩነት' : 'Variance'}:{' '}
+                              <strong
+                                className={`font-mono ${
+                                  variance >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                                }`}
+                              >
+                                {variance > 0 ? `+${formatETB(variance)}` : formatETB(variance)}
+                              </strong>
+                            </div>
+                          );
+                        })()}
+                        {rec.varianceNote && (
+                          <div className="text-slate-500">{rec.varianceNote}</div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() =>
+                          runLocked(`confirm-rec-${rec.id}`, () => {
+                            const r = confirmStoreReconciliation(rec.id);
+                            setFeedback({
+                              ok: r.ok,
+                              text: r.ok
+                                ? language === 'am'
+                                  ? 'የስቶር ሂሳብ ተተሳስቧል።'
+                                  : 'Store reconciliation confirmed.'
+                                : r.error ?? 'Error',
+                            });
+                          })
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg cursor-pointer shrink-0"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{language === 'am' ? 'ሂሳቡን አጽድቅ' : 'Confirm Reconciliation'}</span>
+                      </button>
+                    </div>
+                  ))}
+
+                  {pendingOwnerReqs.map((req) => (
+                    <div
+                      key={req.id}
+                      className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900">
+                          {req.quantity} {req.unit} · {req.itemName}
+                        </div>
+                        <div className="text-slate-500">
+                          {req.requestedBy} · {formatDisplayDate(req.date, calendarMode, language)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            runLocked(`owner-fulfill-${req.id}`, () => {
+                              fulfillRequisition(req.id);
+                            })
+                          }
+                          className="px-3 py-1.5 bg-[#4D7C5B] hover:bg-[#3d6349] disabled:opacity-50 text-white font-bold rounded-lg cursor-pointer"
+                        >
+                          {language === 'am' ? 'ፍቀድ' : 'Approve'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            runLocked(`owner-reject-${req.id}`, () => {
+                              rejectRequisition(req.id);
+                            })
+                          }
+                          className="px-2.5 py-1.5 bg-white border border-slate-300 disabled:opacity-50 text-rose-700 font-semibold rounded-lg cursor-pointer"
+                        >
+                          {language === 'am' ? 'ተው' : 'Reject'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {auditSubView === 'finance' && (
+            <div className="bg-white border border-amber-200 rounded-xl p-5 space-y-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-sm font-bold text-slate-900 pb-2 border-b border-amber-100">
+                {language === 'am' ? 'ከፋይናንስ የቀረበ ርክክብ' : 'Finance Submissions to Owner'}
+              </div>
+              {pendingFinanceSubs.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4 text-center">
+                  {language === 'am' ? 'ከፋይናንስ የቀረበ ርክክብ የለም።' : 'No pending Finance submissions.'}
+                </p>
+              ) : (
+                pendingFinanceSubs.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="p-3 rounded-lg bg-amber-50/50 border border-amber-200 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="tabular-nums">
+                      <div className="font-bold text-slate-900">{sub.periodLabel}</div>
+                      <div className="text-slate-600">
+                        Net Balance: <strong>{formatETB(sub.netBalance)}</strong> · By{' '}
+                        {sub.submittedBy}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() =>
+                        runLocked(`ack-fin-${sub.id}`, () => {
+                          acknowledgeFinanceSubmission(sub.id);
+                        })
+                      }
+                      className="px-3.5 py-2 bg-[#D97706] hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-lg cursor-pointer shrink-0"
+                    >
+                      {language === 'am' ? 'ተረክቤያለሁ' : 'Acknowledge'}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TASK 4: APPROVE PAYROLL                                             */}
+      {/* =================================================================== */}
+      {currentTask === 'payroll' && (
+        <div className="bg-white border border-amber-200 rounded-xl p-5 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center justify-between pb-3 border-b border-amber-100">
+            <div className="flex items-center gap-2.5">
+              <FileCheck2 className="w-5 h-5 text-[#4D7C5B]" />
+              <h2 className="text-base font-bold text-slate-900">
+                {language === 'am' ? 'የሰራተኞችን ደሞዝ መፍቀድ (Payroll)' : 'Staff Payroll Approval'}
+              </h2>
+            </div>
+            <span className="text-xs font-mono font-bold text-slate-500 tabular-nums">
+              {pendingPayrolls.length} {language === 'am' ? 'በመጠባበቅ ላይ' : 'pending'}
+            </span>
+          </div>
+
+          {pendingPayrolls.length === 0 ? (
+            <div className="flex items-center gap-2 text-xs text-[#2E5A3D] bg-[#ECFDF5] border border-emerald-200 rounded-xl p-4">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                {language === 'am'
+                  ? 'ሁሉም የቀረቡ ደሞዞች ጸድቀዋል።'
+                  : 'All submitted payroll runs are approved.'}
+              </span>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {pendingPayrolls.map((run) => (
+                <div
+                  key={run.id}
+                  className="p-4 rounded-xl bg-amber-50/50 border border-amber-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                >
+                  <div className="text-xs space-y-1">
+                    <div className="text-sm font-bold text-slate-900">
+                      {run.monthLabel} · {run.lines.length} Staff
+                    </div>
+                    <div className="text-slate-600 tabular-nums">
+                      Gross {formatETB(run.totalGross)} · Net Pay{' '}
+                      <strong className="text-[#2E5A3D]">{formatETB(run.totalNetPay)}</strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() =>
+                      runLocked(`approve-payroll-${run.id}`, () => {
+                        const r = approvePayrollRun(run.id);
+                        setFeedback({
+                          ok: r.ok,
+                          text: r.ok
+                            ? language === 'am'
+                              ? `የ${run.monthLabel} ደሞዝ ጸድቋል።`
+                              : `Payroll for ${run.monthLabel} approved.`
+                            : r.error ?? 'Error',
+                        });
+                      })
+                    }
+                    className="px-4 py-2.5 bg-[#4D7C5B] hover:bg-[#3d6349] disabled:opacity-50 text-white text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                  >
+                    {language === 'am' ? 'ደሞዙን ፍቀድ' : 'Approve Payroll'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TASK 5: COMPLETE INFORMATION CENTER (BY DAY / MONTH / YEAR LOV)     */}
+      {/* =================================================================== */}
+      {currentTask === 'complete_info' && (
+        <div className="space-y-6">
+          {/* Period Granularity & LOV Selection Bar */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-4 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-amber-600" />
+                <div>
+                  <h2 className="text-base font-bold text-slate-950">
+                    {language === 'am'
+                      ? 'የባለቤት የተሟላ መረጃ (በቀናት / በወር / በዓመት LOV)'
+                      : 'Owner Complete Information Viewer (By Day / Month / Year LOV)'}
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    {language === 'am'
+                      ? `የተመረጠ ጊዜ: ${selectedPeriodLabel}`
+                      : `Showing complete records for: ${selectedPeriodLabel}`}
+                  </p>
+                </div>
+              </div>
+              <TableExportBar onExportCsv={exportCompletePeriodCsv} />
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
+              {/* Step 1: Day / Month / Year Switch */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  {language === 'am' ? '1. የጊዜ መለኪያ ይምረጡ' : '1. Period View (Day / Month / Year)'}
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'day', en: 'By Day', am: 'በቀናት' },
+                      { id: 'month', en: 'By Month', am: 'በወር' },
+                      { id: 'year', en: 'By Year', am: 'በዓመት' },
+                    ] as const
+                  ).map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => handleGranularityChange(g.id)}
+                      className={`py-2.5 px-3 rounded-lg font-bold border cursor-pointer whitespace-nowrap transition-colors ${
+                        granularity === g.id
+                          ? 'bg-[#D97706] text-white border-[#D97706]'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'
+                      }`}
+                    >
+                      {language === 'am' ? g.am : g.en}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Step 2: Period Value LOV */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  {granularity === 'day'
+                    ? language === 'am'
+                      ? '2. ቀን ይምረጡ (Day LOV)'
+                      : '2. Select Date (Day LOV)'
+                    : granularity === 'month'
+                    ? language === 'am'
+                      ? '2. ወር ይምረጡ (Month LOV)'
+                      : '2. Select Month (Month LOV)'
+                    : language === 'am'
+                    ? '2. ዓመት ይምረጡ (Year LOV)'
+                    : '2. Select Year (Year LOV)'}
+                </label>
+                <select
+                  value={selectedPeriod}
+                  onChange={(e) => setSelectedPeriod(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value="ALL">
+                    {granularity === 'day'
+                      ? language === 'am'
+                        ? 'ሁሉም ቀናት (All Recorded Days)'
+                        : 'All Recorded Days'
+                      : granularity === 'month'
+                      ? language === 'am'
+                        ? 'ሁሉም ወራት (All Recorded Months)'
+                        : 'All Recorded Months'
+                      : language === 'am'
+                      ? 'ሁሉም ዓመታት (All Recorded Years)'
+                      : 'All Recorded Years'}
+                  </option>
+                  {granularity === 'day' &&
+                    periodOptions.days.map((d) => (
+                      <option key={d} value={d}>
+                        {formatDisplayDate(d, calendarMode, language)}
+                        {d === todayISO ? (language === 'am' ? ' (ዛሬ)' : ' (Today)') : ''}
+                      </option>
+                    ))}
+                  {granularity === 'month' &&
+                    periodOptions.months.map((m) => (
+                      <option key={m} value={m}>
+                        {formatMonthLabel(m, calendarMode, language)}
+                      </option>
+                    ))}
+                  {granularity === 'year' &&
+                    periodOptions.years.map((y) => {
+                      const etYear = toEthiopianDate(`${y}-06-01`).year;
+                      return (
+                        <option key={y} value={y}>
+                          {y} ({etYear} {language === 'am' ? 'ዓ.ም' : 'E.C.'})
+                        </option>
+                      );
+                    })}
+                </select>
+              </div>
+
+              {/* Step 3: Complete Information Category LOV */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">
+                  {language === 'am'
+                    ? '3. የመረጃ ዓይነት ይምረጡ (Information LOV)'
+                    : '3. Select Information Area (LOV)'}
+                </label>
+                <select
+                  value={infoDomain}
+                  onChange={(e) => setInfoDomain(e.target.value as InfoDomain)}
+                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value="all">
+                    {language === 'am'
+                      ? 'ሁሉም የተሟላ መረጃ (All Complete Information)'
+                      : 'All Complete Information'}
+                  </option>
+                  <option value="income">
+                    {language === 'am' ? 'ገቢ እና ሽያጭ (Income & Sales)' : 'Income & Collected Sales'}
+                  </option>
+                  <option value="expenses">
+                    {language === 'am'
+                      ? 'ወጪ እና የስቶር ግዢዎች (Expenses & Purchases)'
+                      : 'Expenses & Store Purchases'}
+                  </option>
+                  <option value="bonos">
+                    {language === 'am'
+                      ? 'ባር፣ ኪችን፣ ስጋ ቤት እና ጀበና ቡና ቦኖዎች + ስረዛ'
+                      : '4-Stream Bonos & Voids'}
+                  </option>
+                  <option value="store">
+                    {language === 'am'
+                      ? 'የስቶር ስቶክ እና እንቅስቃሴ (Store Stock & Movements)'
+                      : 'Store Stock & Movements'}
+                  </option>
+                  <option value="crates">
+                    {language === 'am'
+                      ? 'ባዶ ሳጥኖች እና ጠርሙሶች (Empty Crates & Bottles)'
+                      : 'Empty Crates & Bottles'}
+                  </option>
+                  <option value="assets">
+                    {language === 'am'
+                      ? 'ቋሚ ንብረቶች መዝገብ (Fixed Assets Register)'
+                      : 'Fixed Assets Register'}
+                  </option>
+                  <option value="credit_handovers">
+                    {language === 'am'
+                      ? 'ዱቤ፣ ርክክብ እና ፋይናንስ (Credit & Handovers)'
+                      : 'Credit, Handovers & Finance'}
+                  </option>
+                  <option value="payroll_loans">
+                    {language === 'am'
+                      ? 'ደሞዝ እና የሰራተኞች ብድር (Payroll & Staff Loans)'
+                      : 'Payroll & Staff Loans'}
+                  </option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Comprehensive 8-Card KPI Strip (Visible ONLY in All Summary mode) */}
+          {infoDomain === 'all' && (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {language === 'am' ? 'ጠቅላላ ገቢ' : 'Total Period Income'}
+              </div>
+              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-emerald-700">
+                {formatETB(completeReportData.totalIncome)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                Cash/Dig: {formatETB(completeReportData.cashDigitalIncome, false)} ·{' '}
+                {completeReportData.incomeTxs.length} tx
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {language === 'am' ? 'ጠቅላላ ወጪ እና ግዢ' : 'Period Expenses & Purchases'}
+              </div>
+              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-rose-700">
+                {formatETB(completeReportData.totalExpenses)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                {language === 'am' ? 'ግዢ' : 'Store POs'}:{' '}
+                {formatETB(completeReportData.purchasesTotal, false)} (
+                {completeReportData.purchases.length})
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {language === 'am' ? 'የተጣራ ቀሪ (Net Balance)' : 'Net Period Balance'}
+              </div>
+              <div
+                className={`mt-1.5 text-xl font-bold font-mono tabular-nums ${
+                  completeReportData.netBalance >= 0 ? 'text-slate-950' : 'text-rose-700'
+                }`}
+              >
+                {formatETB(completeReportData.netBalance)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                {language === 'am' ? 'ያልተከፈለ ዱቤ' : 'Unsettled Credit'}:{' '}
+                {formatETB(completeReportData.unsettledCredit, false)}
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {language === 'am' ? 'የ4ቱ ክፍሎች ቦኖ ሽያጭ' : '4-Stream Bonos Total'}
+              </div>
+              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-950">
+                {formatETB(completeReportData.totalBonoValue)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                {completeReportData.totalBonoCount} {language === 'am' ? 'ቦኖ' : 'bonos'} ·{' '}
+                <span className={completeReportData.voidedCount > 0 ? 'text-rose-700 font-semibold' : ''}>
+                  {completeReportData.voidedCount} {language === 'am' ? 'የተሰረዙ' : 'voids'}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {language === 'am' ? 'የስቶር ስቶክ እና እንቅስቃሴ' : 'Store Stock & Movements'}
+              </div>
+              <div className="mt-1.5 text-lg font-bold font-mono tabular-nums text-slate-950">
+                {formatETB(completeReportData.consumableStockValue)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                In {formatETB(completeReportData.stockInVal, false)} · Out{' '}
+                {formatETB(completeReportData.stockOutVal, false)}
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {language === 'am' ? 'ባዶ ሳጥኖች እና ጠርሙሶች' : 'Open Empty Crates / Bottles'}
+              </div>
+              <div className="mt-1.5 text-lg font-bold font-mono tabular-nums text-amber-700">
+                {completeReportData.openCrates} {language === 'am' ? 'ሳጥን' : 'Crates'} ·{' '}
+                {completeReportData.openBottles} {language === 'am' ? 'ጠርሙስ' : 'Bottles'}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                {completeReportData.bottleEntries.length}{' '}
+                {language === 'am' ? 'የተመዘገቡ በዚህ ጊዜ' : 'entries in period'}
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {language === 'am' ? 'የቋሚ ንብረቶች ዋጋ' : 'Fixed Assets Register'}
+              </div>
+              <div className="mt-1.5 text-lg font-bold font-mono tabular-nums text-slate-950">
+                {formatETB(completeReportData.fixedAssetsValue)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                {completeReportData.fixedAssets.length} {language === 'am' ? 'ዓይነት' : 'assets'} ·{' '}
+                {completeReportData.fixedAssetsRepair} {language === 'am' ? 'በጥገና' : 'under repair'}
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {language === 'am' ? 'ደሞዝ እና ብድር' : 'Payroll & Active Loans'}
+              </div>
+              <div className="mt-1.5 text-lg font-bold font-mono tabular-nums text-slate-950">
+                {formatETB(completeReportData.payrollNetTotal)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                {completeReportData.payrolls.length} {language === 'am' ? 'ደሞዝ' : 'runs'} ·{' '}
+                {language === 'am' ? 'ቀሪ ብድር' : 'Loans'}:{' '}
+                {formatETB(completeReportData.activeLoanBalance, false)}
+              </div>
+            </div>
+          </div>
+          )}
+
+          {/* All-in-One Executive Matrix when infoDomain === 'all' */}
+          {infoDomain === 'all' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+                <span className="text-sm font-bold text-slate-950">
+                  {language === 'am'
+                    ? `የተሟላ የባለቤት መረጃ ማጠቃለያ — ${selectedPeriodLabel}`
+                    : `Complete Operational & Financial Breakdown — ${selectedPeriodLabel}`}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase">
+                      <th className="py-2.5 px-4">Domain / Department</th>
+                      <th className="py-2.5 px-4 text-right">Records</th>
+                      <th className="py-2.5 px-4 text-right">Amount / Value (ETB)</th>
+                      <th className="py-2.5 px-4">Summary Details</th>
+                      <th className="py-2.5 px-4 text-right no-print">Inspect</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    <tr>
+                      <td className="py-2.5 px-4 font-bold text-slate-900">
+                        {language === 'am' ? 'ገቢ እና ሽያጭ (Income)' : 'Income & Collected Sales'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {completeReportData.incomeTxs.length}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-emerald-700">
+                        {formatETB(completeReportData.totalIncome)}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600 tabular-nums">
+                        Cash/Digital {formatETB(completeReportData.cashDigitalIncome, false)} ·
+                        Unsettled Credit {formatETB(completeReportData.unsettledCredit, false)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => setInfoDomain('income')}
+                          className="text-amber-700 hover:underline font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 font-bold text-slate-900">
+                        {language === 'am'
+                          ? 'ወጪ እና የስቶር ግዢዎች (Expenses)'
+                          : 'Expenses & Store Purchases'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {completeReportData.expenseTxs.length + completeReportData.purchases.length}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-rose-700">
+                        {formatETB(completeReportData.totalExpenses)}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600 tabular-nums">
+                        Store Purchase Orders: {completeReportData.purchases.length} (
+                        {formatETB(completeReportData.purchasesTotal, false)})
+                      </td>
+                      <td className="py-2.5 px-4 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => setInfoDomain('expenses')}
+                          className="text-amber-700 hover:underline font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 font-bold text-slate-900">
+                        {language === 'am'
+                          ? 'ባር፣ ኪችን፣ ስጋ ቤት እና ጀበና ቡና ቦኖዎች'
+                          : '4-Stream Bonos (Bar, Kitchen, Butchery, Jebena)'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {completeReportData.totalBonoCount}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-slate-950">
+                        {formatETB(completeReportData.totalBonoValue)}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600 tabular-nums">
+                        Bar {formatETB(completeReportData.barTotal, false)} · Kitchen{' '}
+                        {formatETB(completeReportData.kitchenTicketTotal, false)} · Butchery{' '}
+                        {formatETB(completeReportData.butcheryTotal, false)} · Jebena{' '}
+                        {formatETB(completeReportData.jebenaTotal, false)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => setInfoDomain('bonos')}
+                          className="text-amber-700 hover:underline font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 font-bold text-slate-900">
+                        {language === 'am'
+                          ? 'የስቶር ስቶክ እና እንቅስቃሴ (Store)'
+                          : 'Store Stock & Movements'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {completeReportData.movements.length}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-slate-950">
+                        {formatETB(completeReportData.consumableStockValue)}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600 tabular-nums">
+                        Period Stock-In {formatETB(completeReportData.stockInVal, false)} · Stock-Out{' '}
+                        {formatETB(completeReportData.stockOutVal, false)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => setInfoDomain('store')}
+                          className="text-amber-700 hover:underline font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 font-bold text-slate-900">
+                        {language === 'am'
+                          ? 'ባዶ ሳጥኖች እና ጠርሙሶች'
+                          : 'Empty Crates & Bottles'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {completeReportData.bottleEntries.length}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-amber-700">
+                        {completeReportData.openCrates} Crates · {completeReportData.openBottles}{' '}
+                        Bottles
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600">
+                        Open Customer & Beer Distributor Crates/Bottles
+                      </td>
+                      <td className="py-2.5 px-4 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => setInfoDomain('crates')}
+                          className="text-amber-700 hover:underline font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 font-bold text-slate-900">
+                        {language === 'am' ? 'ቋሚ ንብረቶች መዝገብ' : 'Fixed Assets Register'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {completeReportData.fixedAssets.length}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-slate-950">
+                        {formatETB(completeReportData.fixedAssetsValue)}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600 tabular-nums">
+                        Under Repair: {completeReportData.fixedAssetsRepair}
+                      </td>
+                      <td className="py-2.5 px-4 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => setInfoDomain('assets')}
+                          className="text-amber-700 hover:underline font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 font-bold text-slate-900">
+                        {language === 'am'
+                          ? 'ርክክብ፣ ዱቤ እና ፋይናንስ'
+                          : 'Credit, Handovers & Reconciliations'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {completeReportData.handovers.length +
+                          completeReportData.financeSubs.length +
+                          completeReportData.reconciliations.length}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-slate-950">
+                        {formatETB(
+                          completeReportData.handovers.reduce((s, h) => s + h.netHandoverAmount, 0)
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600 tabular-nums">
+                        {completeReportData.handovers.length} Cashier ·{' '}
+                        {completeReportData.reconciliations.length} Store ·{' '}
+                        {completeReportData.financeSubs.length} Finance
+                      </td>
+                      <td className="py-2.5 px-4 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => setInfoDomain('credit_handovers')}
+                          className="text-amber-700 hover:underline font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 font-bold text-slate-900">
+                        {language === 'am' ? 'ደሞዝ እና የሰራተኞች ብድር' : 'Payroll & Staff Loans'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {completeReportData.payrolls.length}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-slate-950">
+                        {formatETB(completeReportData.payrollNetTotal)}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600 tabular-nums">
+                        Active Loans Remaining: {formatETB(completeReportData.activeLoanBalance)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => setInfoDomain('payroll_loans')}
+                          className="text-amber-700 hover:underline font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Detailed Table per Selected Domain ONLY (Single-View Replacement) */}
+          {infoDomain === 'income' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoDomain('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer no-print"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'ወደ ማጠቃለያ' : 'Summary'}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-950">
+                    {language === 'am' ? 'የገቢ እና ሽያጭ ዝርዝር' : 'Income & Collected Sales'} (
+                    {completeReportData.incomeTxs.length})
+                  </span>
+                </div>
+                <TableExportBar
+                  onExportCsv={() =>
+                    exportToCSV(
+                      `owner-income-${selectedPeriod}`,
+                      ['Date', 'Category', 'Description', 'Payment Method', 'Credit', 'Amount (ETB)'],
+                      completeReportData.incomeTxs.map((t) => [
+                        t.date,
+                        t.category,
+                        t.description,
+                        t.paymentMethod,
+                        t.isCredit ? (t.creditSettled ? 'Credit Settled' : 'Unsettled Credit') : 'Paid',
+                        t.amount,
+                      ])
+                    )
+                  }
+                />
+              </div>
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Date</th>
+                      <th className="py-2.5 px-4">Category</th>
+                      <th className="py-2.5 px-4">Description</th>
+                      <th className="py-2.5 px-4">Payment</th>
+                      <th className="py-2.5 px-4 text-right">Amount (ETB)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {completeReportData.incomeTxs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500">
+                          {language === 'am'
+                            ? 'በዚህ ጊዜ ውስጥ የተመዘገበ ገቢ የለም።'
+                            : 'No income transactions recorded for this period.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      completeReportData.incomeTxs.map((t) => (
+                        <tr key={t.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 tabular-nums">
+                            {formatDisplayDate(t.date, calendarMode, language)}
+                          </td>
+                          <td className="py-2.5 px-4 font-semibold text-slate-800">{t.category}</td>
+                          <td className="py-2.5 px-4 text-slate-700">{t.description}</td>
+                          <td className="py-2.5 px-4 text-slate-600">
+                            {t.paymentMethod}
+                            {t.isCredit && !t.creditSettled ? ' (Credit Unpaid)' : ''}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-emerald-700">
+                            {formatETB(t.amount)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {infoDomain === 'expenses' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoDomain('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer no-print"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'ወደ ማጠቃለያ' : 'Summary'}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-950">
+                    {language === 'am' ? 'ወጪዎች እና የስቶር ግዢዎች' : 'Expenses & Store Purchases'} (
+                    {completeReportData.expenseTxs.length} / {completeReportData.purchases.length} POs)
+                  </span>
+                </div>
+                <TableExportBar
+                  onExportCsv={() =>
+                    exportToCSV(
+                      `owner-expenses-${selectedPeriod}`,
+                      ['Date', 'Category', 'Description', 'Method', 'Amount (ETB)'],
+                      completeReportData.expenseTxs.map((t) => [
+                        t.date,
+                        t.category,
+                        t.description,
+                        t.paymentMethod,
+                        t.amount,
+                      ])
+                    )
+                  }
+                />
+              </div>
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Date</th>
+                      <th className="py-2.5 px-4">Category</th>
+                      <th className="py-2.5 px-4">Description</th>
+                      <th className="py-2.5 px-4">Payment</th>
+                      <th className="py-2.5 px-4 text-right">Amount (ETB)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {completeReportData.expenseTxs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500">
+                          {language === 'am'
+                            ? 'በዚህ ጊዜ ውስጥ የተመዘገበ ወጪ የለም።'
+                            : 'No expense records found for this period.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      completeReportData.expenseTxs.map((t) => (
+                        <tr key={t.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 tabular-nums">
+                            {formatDisplayDate(t.date, calendarMode, language)}
+                          </td>
+                          <td className="py-2.5 px-4 font-semibold text-slate-800">{t.category}</td>
+                          <td className="py-2.5 px-4 text-slate-700">{t.description}</td>
+                          <td className="py-2.5 px-4 text-slate-600">{t.paymentMethod}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-rose-700">
+                            {formatETB(t.amount)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {infoDomain === 'bonos' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoDomain('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer no-print"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'ወደ ማጠቃለያ' : 'Summary'}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-950">
+                    {language === 'am'
+                      ? 'የባር፣ የኪችን፣ የስጋ ቤት እና የጀበና ቡና ቦኖዎች'
+                      : '4-Stream Bonos, Tickets & Voids'}{' '}
+                    ({completeReportData.periodBarSales.length + completeReportData.periodKitchenBonos.length})
+                  </span>
+                </div>
+                <TableExportBar
+                  onExportCsv={() =>
+                    exportToCSV(
+                      `owner-bonos-${selectedPeriod}`,
+                      ['Date', 'Stream', 'Bono #', 'Item / Dish', 'Qty', 'Total (ETB)', 'Status', 'Void Reason'],
+                      [
+                        ...completeReportData.periodBarSales.map((b) => [
+                          b.date,
+                          'Bar Bono',
+                          b.bonoNumber ?? b.id,
+                          b.itemName,
+                          b.quantity,
+                          b.totalAmount,
+                          b.cashierStatus ?? 'Synced with Cashier',
+                          b.voidReason ?? '',
+                        ]),
+                        ...completeReportData.periodKitchenBonos.map((k) => [
+                          k.date,
+                          k.ticketType === 'butchery_bono'
+                            ? 'Butchery Bono'
+                            : k.ticketType === 'jebena_buna'
+                            ? 'Jebena Buna'
+                            : 'Kitchen Ticket',
+                          k.bonoNumber,
+                          k.dishName,
+                          k.quantity,
+                          k.totalAmount,
+                          k.cashierStatus,
+                          k.voidReason ?? '',
+                        ]),
+                      ]
+                    )
+                  }
+                />
+              </div>
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Date</th>
+                      <th className="py-2.5 px-4">Stream</th>
+                      <th className="py-2.5 px-4">Bono #</th>
+                      <th className="py-2.5 px-4">Item / Dish</th>
+                      <th className="py-2.5 px-4 text-right">Qty</th>
+                      <th className="py-2.5 px-4 text-right">Total (ETB)</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {completeReportData.periodBarSales.length === 0 &&
+                    completeReportData.periodKitchenBonos.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-slate-500">
+                          {language === 'am'
+                            ? 'በዚህ ጊዜ ውስጥ የተመዘገበ ቦኖ የለም።'
+                            : 'No bonos or tickets recorded for this period.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      <>
+                        {completeReportData.periodBarSales.map((b) => (
+                          <tr key={b.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-4 tabular-nums">
+                              {formatDisplayDate(b.date, calendarMode, language)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-700">Bar Bono</td>
+                            <td className="py-2.5 px-4 font-mono">{b.bonoNumber ?? b.id}</td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-900">
+                              {b.itemName}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {b.quantity}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold">
+                              {formatETB(b.totalAmount)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold">
+                              <span
+                                className={
+                                  b.voided || b.cashierStatus === 'Voided'
+                                    ? 'text-rose-700'
+                                    : b.cashierStatus === 'Pending Cashier'
+                                    ? 'text-amber-700'
+                                    : 'text-emerald-700'
+                                }
+                              >
+                                {b.cashierStatus ?? 'Synced with Cashier'}
+                                {b.voidReason ? ` (${b.voidReason})` : ''}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                        {completeReportData.periodKitchenBonos.map((k) => (
+                          <tr key={k.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-4 tabular-nums">
+                              {formatDisplayDate(k.date, calendarMode, language)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-700">
+                              {k.ticketType === 'butchery_bono'
+                                ? 'Butchery Bono'
+                                : k.ticketType === 'jebena_buna'
+                                ? 'Jebena Buna'
+                                : 'Kitchen Ticket'}
+                            </td>
+                            <td className="py-2.5 px-4 font-mono">{k.bonoNumber}</td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-900">
+                              {k.dishName}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {k.quantity}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold">
+                              {formatETB(k.totalAmount)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold">
+                              <span
+                                className={
+                                  k.voided || k.cashierStatus === 'Voided'
+                                    ? 'text-rose-700'
+                                    : k.cashierStatus === 'Pending Cashier'
+                                    ? 'text-amber-700'
+                                    : 'text-emerald-700'
+                                }
+                              >
+                                {k.cashierStatus}
+                                {k.voidReason ? ` (${k.voidReason})` : ''}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {infoDomain === 'store' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoDomain('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer no-print"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'ወደ ማጠቃለያ' : 'Summary'}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-950">
+                    {language === 'am' ? 'የስቶር እንቅስቃሴ (Stock Movements)' : 'Store Stock Movements'} (
+                    {completeReportData.movements.length})
+                  </span>
+                </div>
+                <TableExportBar
+                  onExportCsv={() =>
+                    exportToCSV(
+                      `owner-store-movements-${selectedPeriod}`,
+                      ['Date', 'Type', 'Item', 'Qty', 'Unit', 'Total Value (ETB)', 'Dept / Supplier'],
+                      completeReportData.movements.map((m) => [
+                        m.date,
+                        m.type,
+                        m.itemName,
+                        m.quantity,
+                        m.unit,
+                        m.totalValue,
+                        m.department || m.supplierName || 'Main Store',
+                      ])
+                    )
+                  }
+                />
+              </div>
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Date</th>
+                      <th className="py-2.5 px-4">Type</th>
+                      <th className="py-2.5 px-4">Item</th>
+                      <th className="py-2.5 px-4 text-right">Qty</th>
+                      <th className="py-2.5 px-4 text-right">Value (ETB)</th>
+                      <th className="py-2.5 px-4">Dept / Supplier</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {completeReportData.movements.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-slate-500">
+                          {language === 'am'
+                            ? 'በዚህ ጊዜ ውስጥ የስቶር እንቅስቃሴ የለም።'
+                            : 'No store movements recorded for this period.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      completeReportData.movements.map((m) => (
+                        <tr key={m.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 tabular-nums">
+                            {formatDisplayDate(m.date, calendarMode, language)}
+                          </td>
+                          <td className="py-2.5 px-4 font-semibold">
+                            <span
+                              className={
+                                m.type === 'stock_in' ? 'text-emerald-700' : 'text-rose-700'
+                              }
+                            >
+                              {m.type === 'stock_in'
+                                ? 'Stock-In'
+                                : m.type === 'stock_out'
+                                ? 'Issued'
+                                : 'Wastage'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 font-semibold text-slate-900">{m.itemName}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                            {m.quantity} {m.unit}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold">
+                            {formatETB(m.totalValue)}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600">
+                            {m.department || m.supplierName || 'Main Store'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {infoDomain === 'crates' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoDomain('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer no-print"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'ወደ ማጠቃለያ' : 'Summary'}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-950">
+                    {language === 'am'
+                      ? 'ባዶ ሳጥኖች እና ጠርሙሶች'
+                      : 'Empty Crates & Bottles Ledger'}{' '}
+                    ({completeReportData.bottleEntries.length})
+                  </span>
+                </div>
+                <TableExportBar
+                  onExportCsv={() =>
+                    exportToCSV(
+                      `owner-empty-crates-${selectedPeriod}`,
+                      ['Date', 'Side', 'Party', 'Item', 'Returned', 'Total', 'Unit', 'Status'],
+                      completeReportData.bottleEntries.map((b) => [
+                        b.date,
+                        b.partyType,
+                        b.partyName,
+                        b.itemName,
+                        b.returnedQty ?? 0,
+                        b.quantity,
+                        b.unit,
+                        b.returnStatus ?? 'Pending',
+                      ])
+                    )
+                  }
+                />
+              </div>
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Date</th>
+                      <th className="py-2.5 px-4">Side & Party</th>
+                      <th className="py-2.5 px-4">Item</th>
+                      <th className="py-2.5 px-4 text-right">Returned / Total</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {completeReportData.bottleEntries.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500">
+                          {language === 'am'
+                            ? 'በዚህ ጊዜ ውስጥ የባዶ ሳጥን/ጠርሙስ መዝገብ የለም።'
+                            : 'No empty crate or bottle entries recorded for this period.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      completeReportData.bottleEntries.map((b) => (
+                        <tr key={b.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 tabular-nums">
+                            {formatDisplayDate(b.date, calendarMode, language)}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <span className="font-bold text-slate-900">{b.partyName}</span>{' '}
+                            <span className="text-slate-500">({b.partyType})</span>
+                          </td>
+                          <td className="py-2.5 px-4 font-semibold text-slate-800">{b.itemName}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold">
+                            {b.returnedQty ?? 0}/{b.quantity} {b.unit}
+                          </td>
+                          <td className="py-2.5 px-4 font-semibold text-slate-700">
+                            {b.returnStatus ?? 'Pending'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {infoDomain === 'assets' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoDomain('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer no-print"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'ወደ ማጠቃለያ' : 'Summary'}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-950">
+                    {language === 'am'
+                      ? 'የሆቴሉ ቋሚ ንብረቶች መዝገብ (Fixed Assets Register)'
+                      : 'Fixed Assets Register'}{' '}
+                    ({completeReportData.fixedAssets.length})
+                  </span>
+                </div>
+                <TableExportBar
+                  onExportCsv={() =>
+                    exportToCSV(
+                      `owner-fixed-assets-${todayISO}`,
+                      ['Code', 'Asset Name', 'Category', 'Location', 'Qty', 'Lifespan', 'Status', 'Total Value (ETB)'],
+                      completeReportData.fixedAssets.map((a) => [
+                        a.sku,
+                        a.name,
+                        a.subCategory ?? 'Fixed Asset',
+                        a.brandOrLocation ?? 'Main Store',
+                        a.quantity,
+                        a.lifespan ?? '-',
+                        a.assetStatus ?? 'Active',
+                        a.quantity * a.wacCost,
+                      ])
+                    )
+                  }
+                />
+              </div>
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Code</th>
+                      <th className="py-2.5 px-4">Asset</th>
+                      <th className="py-2.5 px-4">Location</th>
+                      <th className="py-2.5 px-4 text-right">Qty</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Total Value (ETB)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {completeReportData.fixedAssets.map((a) => (
+                      <tr key={a.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-mono text-slate-500">{a.sku}</td>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">
+                          {language === 'am' ? a.amharicName || a.name : a.name}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700">
+                          {a.brandOrLocation ?? 'Main Store'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {a.quantity} {a.unit}
+                        </td>
+                        <td className="py-2.5 px-4 font-semibold">
+                          <span
+                            className={
+                              (a.assetStatus ?? 'Active') === 'Under Repair'
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }
+                          >
+                            {a.assetStatus ?? 'Active'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold">
+                          {formatETB(a.quantity * a.wacCost)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {infoDomain === 'credit_handovers' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoDomain('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer no-print"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'ወደ ማጠቃለያ' : 'Summary'}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-950">
+                    {language === 'am'
+                      ? 'የካሸር፣ የስቶር እና የፋይናንስ ርክክቦች'
+                      : 'Cashier Handovers, Store Reconciliations & Finance Submissions'}
+                  </span>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Date</th>
+                      <th className="py-2.5 px-4">Workflow</th>
+                      <th className="py-2.5 px-4">Submitted By</th>
+                      <th className="py-2.5 px-4 text-right">Amount (ETB)</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {completeReportData.handovers.length === 0 &&
+                    completeReportData.reconciliations.length === 0 &&
+                    completeReportData.financeSubs.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500">
+                          {language === 'am'
+                            ? 'በዚህ ጊዜ ውስጥ የተመዘገበ ርክክብ የለም።'
+                            : 'No handovers or reconciliations recorded for this period.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      <>
+                        {completeReportData.handovers.map((h) => (
+                          <tr key={h.id}>
+                            <td className="py-2.5 px-4 tabular-nums">
+                              {formatDisplayDate(h.date, calendarMode, language)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-900">
+                              Cashier → Finance Handover
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-700">{h.cashierName}</td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold">
+                              {formatETB(h.netHandoverAmount)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-emerald-700">
+                              {h.status}
+                            </td>
+                          </tr>
+                        ))}
+                        {completeReportData.reconciliations.map((r) => (
+                          <tr key={r.id}>
+                            <td className="py-2.5 px-4 tabular-nums">
+                              {formatDisplayDate(r.date, calendarMode, language)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-900">
+                              Store → Owner Reconciliation
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-700">{r.submittedBy}</td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold">
+                              {formatETB(r.remainingStoreValue)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-amber-700">
+                              {r.status}
+                            </td>
+                          </tr>
+                        ))}
+                        {completeReportData.financeSubs.map((f) => (
+                          <tr key={f.id}>
+                            <td className="py-2.5 px-4 tabular-nums">
+                              {formatDisplayDate(f.date, calendarMode, language)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-900">
+                              Finance → Owner Summary
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-700">{f.submittedBy}</td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold">
+                              {formatETB(f.netBalance)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-800">
+                              {f.status}
+                            </td>
+                          </tr>
+                        ))}
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {infoDomain === 'payroll_loans' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoDomain('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer no-print"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'ወደ ማጠቃለያ' : 'Summary'}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-950">
+                    {language === 'am' ? 'ደሞዝ እና የሰራተኞች ብድር' : 'Payroll Runs & Staff Loans'}
+                  </span>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                    <tr>
+                      <th className="py-2.5 px-4">Period / Employee</th>
+                      <th className="py-2.5 px-4">Type</th>
+                      <th className="py-2.5 px-4 text-right">Gross / Principal</th>
+                      <th className="py-2.5 px-4 text-right">Net / Remaining</th>
+                      <th className="py-2.5 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {completeReportData.payrolls.map((run) => (
+                      <tr key={run.id}>
+                        <td className="py-2.5 px-4 font-bold text-slate-900">
+                          {run.monthLabel} ({run.lines.length} Staff)
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600">Payroll Run</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {formatETB(run.totalGross)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-emerald-700">
+                          {formatETB(run.totalNetPay)}
+                        </td>
+                        <td className="py-2.5 px-4 font-semibold">
+                          {run.approvalStatus ?? 'Pending Owner Approval'}
+                        </td>
+                      </tr>
+                    ))}
+                    {db.loans.map((loan) => (
+                      <tr key={loan.id}>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">
+                          {loan.employeeName}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600">{loan.type}</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {formatETB(loan.principalAmount)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-amber-700">
+                          {formatETB(loan.remainingBalance)}
+                        </td>
+                        <td className="py-2.5 px-4 font-semibold">{loan.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TASK 6: STAFF, ROLES & PASSWORDS (3 SINGLE-VIEW TABS IN PLACE)      */}
+      {/* =================================================================== */}
+      {currentTask === 'staff_passwords' && permissions.canManageUsers && (
+        <div className="bg-white border border-amber-200 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden no-print">
+          <div className="px-6 py-4 bg-amber-50/80 text-slate-900 border-b border-amber-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Users className="w-5 h-5 text-[#D97706]" />
+              <h2 className="text-base font-bold">
+                {language === 'am'
+                  ? 'የሚና መብቶች፣ ይለፍ ቃል እና የሰራተኛ መመዝገቢያ'
+                  : 'Role Rights, Passwords & Staff Directory'}
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setStaffSubTab('rights')}
+                className={`px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer ${
+                  staffSubTab === 'rights'
+                    ? 'bg-[#D97706] text-white border-[#D97706]'
+                    : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-50'
+                }`}
+              >
+                {language === 'am' ? 'የሚና መብቶች እና ይለፍ ቃል' : 'Role Rights & Passwords'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setStaffSubTab('accounts')}
+                className={`px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer ${
+                  staffSubTab === 'accounts'
+                    ? 'bg-[#D97706] text-white border-[#D97706]'
+                    : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-50'
+                }`}
+              >
+                {language === 'am'
+                  ? `የመግቢያ መለያዎች (${db.users.length})`
+                  : `Staff Login Accounts (${db.users.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setStaffSubTab('employees')}
+                className={`px-3.5 py-2 text-xs font-bold rounded-lg border cursor-pointer ${
+                  staffSubTab === 'employees'
+                    ? 'bg-[#D97706] text-white border-[#D97706]'
+                    : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-50'
+                }`}
+              >
+                {language === 'am'
+                  ? `ሰራተኛ መመዝገቢያ (${db.employees.length})`
+                  : `Employee Directory (${db.employees.length})`}
+              </button>
+            </div>
+          </div>
+
+            {staffModalFeedback && (
+              <div
+                className={`mx-5 mt-3 px-4 py-2.5 rounded-lg border text-xs font-medium flex items-center justify-between ${
+                  staffModalFeedback.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                <span>{staffModalFeedback.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setStaffModalFeedback(null)}
+                  className="cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+              {staffSubTab === 'rights' && (
+                  <div className="p-4 rounded-xl bg-[#F8FAFC] border border-amber-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-100">
+                      <div className="flex items-center gap-2 font-bold text-slate-900">
+                        <KeyRound className="w-4 h-4 text-[#D97706]" />
+                        <span>
+                          {language === 'am'
+                            ? 'የሚና መብቶች እና የይለፍ ቃል ማስተካከያ'
+                            : 'Role Rights & Passwords Matrix (Firestore Synced)'}
+                        </span>
+                      </div>
+                      <select
+                        value={matrixRole}
+                        onChange={(e) => loadRoleIntoMatrix(e.target.value as UserRole)}
+                        className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-semibold text-xs"
+                      >
+                        {(Object.keys(ROLE_DISPLAY_META) as UserRole[])
+                          .filter((r) => activeUser.role === 'owner' || (r !== 'owner' && r !== 'itadmin'))
+                          .map((r) => (
+                            <option key={r} value={r}>
+                              {language === 'am'
+                                ? `${ROLE_DISPLAY_META[r].amharicLabel} (${ROLE_DISPLAY_META[r].label})`
+                                : ROLE_DISPLAY_META[r].label}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={matrixActive}
+                            disabled={matrixRole === 'owner'}
+                            onChange={(e) => setMatrixActive(e.target.checked)}
+                            className="rounded border-slate-300 text-[#D97706]"
+                          />
+                          <span>
+                            {language === 'am' ? 'ይህ ሚና ንቁ ነው (Active Role)' : 'Role Access Enabled (Active)'}
+                          </span>
+                        </label>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            {language === 'am' ? 'አዲስ የሚና ይለፍ ቃል (አማራጭ)' : 'New Role Password (Optional)'}
+                          </label>
+                          <input
+                            type="password"
+                            value={matrixNewPassword}
+                            onChange={(e) => setMatrixNewPassword(e.target.value)}
+                            placeholder={
+                              language === 'am'
+                                ? 'ለመቀየር ቢያንስ 4 ቁምፊ ያስገቡ'
+                                : 'Enter 4+ chars to update password'
+                            }
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="font-semibold text-slate-700 mb-1.5">
+                          {language === 'am' ? 'የሚታዩ ሞጁሎች (Modules)' : 'Allowed Workspace Modules'}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              'owner_manager',
+                              'cashier',
+                              'store',
+                              'bar',
+                              'kitchen',
+                              'finance',
+                              'audit',
+                            ] as AppModule[]
+                          ).map((mod) => {
+                            const checked = matrixModules.includes(mod);
+                            return (
+                              <label
+                                key={mod}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer ${
+                                  checked
+                                    ? 'bg-amber-50 border-[#D97706] text-amber-900'
+                                    : 'bg-white border-slate-200 text-slate-600'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setMatrixModules((prev) =>
+                                      prev.includes(mod)
+                                        ? prev.filter((m) => m !== mod)
+                                        : [...prev, mod]
+                                    )
+                                  }
+                                  className="rounded border-slate-300 text-[#D97706]"
+                                />
+                                <span>{mod}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="font-semibold text-slate-700 mb-1.5">
+                          {language === 'am' ? 'ቁልፍ ፈቃዶች (Capabilities)' : 'Key Role Capabilities'}
+                        </div>
+                        <div className="grid grid-cols-1 gap-1 max-h-28 overflow-y-auto pr-1">
+                          {(
+                            [
+                              ['canManageUsers', 'Manage Users & Passwords'],
+                              ['canApproveExpenses', 'Approve Expenses'],
+                              ['canRunPayroll', 'Run / Approve Payroll'],
+                              ['canManageInventory', 'Manage Store Inventory'],
+                              ['canManageMenu', 'Manage Menu & Availability'],
+                              ['canProcessPosPayment', 'Cashier Bono Settlement'],
+                              ['canRecordSales', 'Record Station Sales'],
+                            ] as Array<[PermissionCapabilityKey, string]>
+                          ).map(([capKey, capLabel]) => (
+                            <label
+                              key={capKey}
+                              className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(matrixCaps[capKey])}
+                                onChange={(e) =>
+                                  setMatrixCaps((prev) => ({
+                                    ...prev,
+                                    [capKey]: e.target.checked,
+                                  }))
+                                }
+                                className="rounded border-slate-300 text-[#4D7C5B]"
+                              />
+                              <span>{capLabel}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={busyKey !== null || matrixModules.length === 0}
+                        onClick={() =>
+                          void runAsyncLocked(`save-role-${matrixRole}`, async () => {
+                            if (matrixNewPassword.trim() && matrixNewPassword.trim().length < 4) {
+                              setStaffModalFeedback({
+                                ok: false,
+                                text:
+                                  language === 'am'
+                                    ? 'የይለፍ ቃል ቢያንስ 4 ቁምፊ መሆን አለበት።'
+                                    : 'Role password must be at least 4 characters.',
+                              });
+                              return;
+                            }
+                            const res = await saveRolePermissionConfig({
+                              role: matrixRole,
+                              active: matrixActive,
+                              modules: matrixModules,
+                              capabilities: matrixCaps,
+                              ...(matrixNewPassword.trim()
+                                ? { newPassword: matrixNewPassword.trim() }
+                                : {}),
+                            });
+                            setStaffModalFeedback(
+                              res.ok
+                                ? {
+                                    ok: true,
+                                    text:
+                                      language === 'am'
+                                        ? `የ${ROLE_DISPLAY_META[matrixRole].amharicLabel} መብቶች እና ይለፍ ቃል ተቀምጠዋል።`
+                                        : `Saved rights & password for ${ROLE_DISPLAY_META[matrixRole].label}.`,
+                                  }
+                                : { ok: false, text: res.error ?? 'Failed to save role rights.' }
+                            );
+                            if (res.ok) setMatrixNewPassword('');
+                          })
+                        }
+                        className="px-4 py-2 bg-[#4D7C5B] hover:bg-[#3d6349] disabled:opacity-50 text-white font-bold rounded-lg cursor-pointer"
+                      >
+                        {busyKey === `save-role-${matrixRole}`
+                          ? '...'
+                          : language === 'am'
+                          ? 'የሚና መብቶችን እና ይለፍ ቃል አስቀምጥ'
+                          : 'Save Role Rights & Password'}
+                      </button>
+                    </div>
+                  </div>
+              )}
+
+              {staffSubTab === 'accounts' && (
+                <>
+                  {editingUserId && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (busyKey !== null) return;
+                        setStaffModalFeedback(null);
+                        const trimmedName = editUserName.trim();
+                        const trimmedUsername = editUsername.trim().toLowerCase();
+                        const trimmedPassword = editPassword.trim();
+                        const trimmedPin = editPin.trim();
+                        if (!trimmedName) {
+                          setStaffModalFeedback({
+                            ok: false,
+                            text:
+                              language === 'am'
+                                ? 'እባክዎ ሙሉ ስም ያስገቡ።'
+                                : 'Full name is required.',
+                          });
+                          return;
+                        }
+                        if (trimmedUsername.length < 2) {
+                          setStaffModalFeedback({
+                            ok: false,
+                            text:
+                              language === 'am'
+                                ? 'የተጠቃሚ ስም (Username) ቢያንስ 2 ቁምፊ መሆን አለበት።'
+                                : 'Username must be at least 2 characters.',
+                          });
+                          return;
+                        }
+                        if (editingUserId === '__new__' && trimmedPassword.length < 4) {
+                          setStaffModalFeedback({
+                            ok: false,
+                            text:
+                              language === 'am'
+                                ? 'የይለፍ ቃል ቢያንስ 4 ቁምፊ መሆን አለበት።'
+                                : 'Password must be at least 4 characters.',
+                          });
+                          return;
+                        }
+                        if (trimmedPassword && trimmedPassword.length < 4) {
+                          setStaffModalFeedback({
+                            ok: false,
+                            text:
+                              language === 'am'
+                                ? 'አዲሱ የይለፍ ቃል ቢያንስ 4 ቁምፊ መሆን አለበት።'
+                                : 'New password must be at least 4 characters.',
+                          });
+                          return;
+                        }
+                        if (trimmedPin && !/^\d{4,6}$/.test(trimmedPin)) {
+                          setStaffModalFeedback({
+                            ok: false,
+                            text:
+                              language === 'am'
+                                ? 'PIN ከ4 እስከ 6 አሃዝ (ቁጥር ብቻ) መሆን አለበት።'
+                                : 'Staff PIN must be 4 to 6 numeric digits.',
+                          });
+                          return;
+                        }
+
+                        const res = await runAsyncLocked(`save-user-${editingUserId}`, () =>
+                          editingUserId === '__new__'
+                            ? addSystemUser({
+                                username: trimmedUsername,
+                                password: trimmedPassword,
+                                ...(trimmedPin ? { pinCode: trimmedPin } : {}),
+                                name: trimmedName,
+                                amharicName: trimmedName,
+                                email: `${trimmedUsername}-${editRole}-${Date.now()}@sidamarediethotel.et`,
+                                phone: '+251 916 000 000',
+                                role: editRole,
+                                active: true,
+                                ...(editCustomModules.length > 0
+                                  ? { customModules: editCustomModules }
+                                  : {}),
+                              })
+                            : updateSystemUser(editingUserId, {
+                                username: trimmedUsername,
+                                name: trimmedName,
+                                amharicName: trimmedName,
+                                role: editRole,
+                                customModules:
+                                  editCustomModules.length > 0 ? editCustomModules : undefined,
+                                ...(trimmedPassword ? { password: trimmedPassword } : {}),
+                                ...(trimmedPin ? { pinCode: trimmedPin } : {}),
+                              })
+                        );
+                        if (!res) return;
+                        if (!res.ok) {
+                          setStaffModalFeedback({
+                            ok: false,
+                            text: res.error ?? 'Failed to save user credentials.',
+                          });
+                          return;
+                        }
+                        setStaffModalFeedback({
+                          ok: true,
+                          text:
+                            language === 'am'
+                              ? 'የመግቢያ መረጃ እና ሚና ተዘምኗል።'
+                              : 'Role & login credentials saved successfully.',
+                        });
+                        setEditingUserId(null);
+                        setEditPassword('');
+                        setEditPin('');
+                        setEditCustomModules([]);
+                      }}
+                      className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3"
+                    >
+                      <div className="flex items-center justify-between font-bold text-slate-900">
+                        <span>
+                          {editingUserId === '__new__'
+                            ? language === 'am'
+                              ? 'አዲስ የሚና መግቢያ ፍጠር'
+                              : 'Add Role Account'
+                            : language === 'am'
+                            ? `የሚና እና የይለፍ ቃል ማዘመኛ: ${editUserName}`
+                            : `Update Role & Password: ${editUserName}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingUserId(null)}
+                          className="cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      {(() => {
+                        const editingTarget =
+                          editingUserId !== '__new__'
+                            ? db.users.find((u) => u.id === editingUserId)
+                            : undefined;
+                        const roleLocked =
+                          Boolean(editingTarget) &&
+                          (editingTarget?.role === 'owner' ||
+                            editingTarget?.id === activeUser.id ||
+                            (activeUser.role !== 'owner' && editingTarget?.role === 'itadmin'));
+                        return (
+                          <div className="space-y-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                              <input
+                                type="text"
+                                required
+                                value={editUserName}
+                                onChange={(e) => setEditUserName(e.target.value)}
+                                placeholder={language === 'am' ? 'ሙሉ ስም' : 'Full Name'}
+                                className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                              />
+                              <select
+                                value={editRole}
+                                disabled={roleLocked}
+                                onChange={(e) => setEditRole(e.target.value as UserRole)}
+                                className="px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-500"
+                              >
+                                {(activeUser.role === 'owner' || editRole === 'owner') && (
+                                  <option value="owner">{t.roles.owner}</option>
+                                )}
+                                {(activeUser.role === 'owner' || editRole === 'itadmin') && (
+                                  <option value="itadmin">{t.roles.itadmin}</option>
+                                )}
+                                <option value="manager">{t.roles.manager}</option>
+                                <option value="cashier">{t.roles.cashier}</option>
+                                <option value="storekeeper">{t.roles.storekeeper}</option>
+                                <option value="barman">{t.roles.barman}</option>
+                                <option value="kitchen">{t.roles.kitchen}</option>
+                                <option value="waiter">{t.roles.waiter}</option>
+                                <option value="finance">{t.roles.finance}</option>
+                                <option value="audit">{t.roles.audit}</option>
+                              </select>
+                              <input
+                                type="text"
+                                required
+                                value={editUsername}
+                                onChange={(e) => setEditUsername(e.target.value)}
+                                placeholder={language === 'am' ? 'ዩዘርኔም (ለምሳሌ cashier)' : 'Username (e.g. cashier)'}
+                                className="px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono"
+                              />
+                              <input
+                                type="password"
+                                required={editingUserId === '__new__'}
+                                value={editPassword}
+                                onChange={(e) => setEditPassword(e.target.value)}
+                                placeholder={
+                                  editingUserId === '__new__' ? 'Password (min 4)' : 'New Password (optional)'
+                                }
+                                className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                              />
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={editPin}
+                                onChange={(e) => setEditPin(e.target.value.replace(/\D/g, ''))}
+                                placeholder="PIN (4-6 digits, optional)"
+                                className="px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono"
+                              />
+                              <button
+                                type="submit"
+                                disabled={busyKey !== null}
+                                className="px-4 py-2 bg-[#D97706] hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-lg cursor-pointer"
+                              >
+                                {t.common.save}
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <span className="text-[11px] font-semibold text-slate-600 mr-1">
+                                {language === 'am' ? 'ልዩ ሞጁል ፍቃድ:' : 'Custom User Modules (Optional):'}
+                              </span>
+                              {(
+                                [
+                                  'owner_manager',
+                                  'cashier',
+                                  'store',
+                                  'bar',
+                                  'kitchen',
+                                  'finance',
+                                  'audit',
+                                ] as AppModule[]
+                              ).map((mod) => {
+                                const checked = editCustomModules.includes(mod);
+                                return (
+                                  <label
+                                    key={mod}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] cursor-pointer ${
+                                      checked
+                                        ? 'bg-white border-[#D97706] text-amber-900 font-semibold'
+                                        : 'bg-white/60 border-slate-200 text-slate-500'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setEditCustomModules((prev) =>
+                                          prev.includes(mod)
+                                            ? prev.filter((m) => m !== mod)
+                                            : [...prev, mod]
+                                        )
+                                      }
+                                      className="rounded border-slate-300 text-[#D97706]"
+                                    />
+                                    <span>{mod}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </form>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStaffModalFeedback(null);
+                        setEditingUserId('__new__');
+                        setEditUsername('');
+                        setEditPassword('');
+                        setEditPin('');
+                        setEditUserName('');
+                        setEditRole('cashier');
+                        setEditCustomModules([]);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#D97706] hover:bg-amber-700 rounded-lg cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>{language === 'am' ? 'አዲስ ሚና ጨምር' : 'Add Role Login'}</span>
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                          <th className="py-2.5 px-3">Role / Name</th>
+                          <th className="py-2.5 px-3">Username</th>
+                          <th className="py-2.5 px-3">PIN</th>
+                          <th className="py-2.5 px-3">Status</th>
+                          <th className="py-2.5 px-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {db.users.map((u) => {
+                          const isProtected = u.role === 'owner' || u.id === activeUser.id;
+                          const cannotEditOwner =
+                            activeUser.role !== 'owner' &&
+                            (u.role === 'owner' || u.role === 'itadmin');
+                          return (
+                            <tr key={u.id} className="hover:bg-amber-50/30">
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-slate-900">{t.roles[u.role]}</div>
+                                <div className="text-slate-500">{u.name}</div>
+                              </td>
+                              <td className="py-2.5 px-3 font-mono">{u.username || '—'}</td>
+                              <td className="py-2.5 px-3 font-mono">{u.pinCode || '••••'}</td>
+                              <td className="py-2.5 px-3">
+                                <button
+                                  type="button"
+                                  disabled={isProtected || cannotEditOwner || busyKey !== null}
+                                  onClick={() =>
+                                    void runAsyncLocked(`toggle-user-${u.id}`, async () => {
+                                      const res = await updateSystemUser(u.id, { active: !u.active });
+                                      if (!res.ok) {
+                                        setStaffModalFeedback({
+                                          ok: false,
+                                          text: res.error ?? 'Could not update status.',
+                                        });
+                                      }
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded border font-semibold disabled:opacity-60 disabled:cursor-not-allowed ${
+                                    isProtected || cannotEditOwner ? '' : 'cursor-pointer'
+                                  } ${
+                                    u.active
+                                      ? 'bg-[#ECFDF5] text-[#2E5A3D] border-emerald-200'
+                                      : 'bg-slate-100 text-slate-600 border-slate-300'
+                                  }`}
+                                >
+                                  {u.active ? 'Active' : 'Disabled'}
+                                </button>
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {!cannotEditOwner && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setStaffModalFeedback(null);
+                                        setEditingUserId(u.id);
+                                        setEditUsername(u.username || '');
+                                        setEditPassword('');
+                                        setEditPin(u.pinCode || '');
+                                        setEditUserName(u.name);
+                                        setEditRole(u.role);
+                                        setEditCustomModules(u.customModules ? [...u.customModules] : []);
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-300 rounded-lg hover:bg-amber-50 cursor-pointer font-semibold"
+                                    >
+                                      <Edit3 className="w-3 h-3" />
+                                      <span>{language === 'am' ? 'አስተካክል / ይለፍ ቃል' : 'Edit / Password'}</span>
+                                    </button>
+                                  )}
+                                  {!isProtected &&
+                                    (confirmDeleteUserId === u.id ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={busyKey !== null}
+                                          onClick={() =>
+                                            void runAsyncLocked(`del-user-${u.id}`, async () => {
+                                              const res = await deleteSystemUser(u.id);
+                                              setConfirmDeleteUserId(null);
+                                              setStaffModalFeedback(
+                                                res.ok
+                                                  ? {
+                                                      ok: true,
+                                                      text:
+                                                        language === 'am'
+                                                          ? 'የመግቢያ መለያ ተሰርዟል።'
+                                                          : 'Staff login removed.',
+                                                    }
+                                                  : { ok: false, text: res.error ?? 'Failed to remove.' }
+                                              );
+                                            })
+                                          }
+                                          className="px-2 py-1 bg-rose-600 disabled:opacity-50 text-white font-bold rounded cursor-pointer"
+                                        >
+                                          {language === 'am' ? 'አረጋግጥ' : 'Confirm'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteUserId(null)}
+                                          className="px-2 py-1 border border-slate-300 bg-white rounded cursor-pointer"
+                                        >
+                                          {t.common.cancel}
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteUserId(u.id)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>{language === 'am' ? 'ሰርዝ' : 'Delete'}</span>
+                                      </button>
+                                    ))}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              {staffSubTab === 'employees' && (
+                <>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!empName.trim() || !empSalary) return;
+                      runLocked('add_employee', () => {
+                        addEmployee({
+                          employeeCode:
+                            empCode.trim() ||
+                            `SRH-${String(db.employees.length + 1).padStart(3, '0')}`,
+                          name: empName.trim(),
+                          amharicName: empAmName.trim() || empName.trim(),
+                          roleTitle: empRoleTitle,
+                          department: empDept,
+                          basicSalary: Number(empSalary) || 0,
+                          transportAllowance: 600,
+                          positionAllowance: 0,
+                          bankOrTelebirr: 'Cash / Telebirr',
+                          hireDate: todayISO,
+                          status: 'Active',
+                        });
+                        setEmpCode('');
+                        setEmpName('');
+                        setEmpAmName('');
+                        setEmpSalary('');
+                        setStaffModalFeedback({
+                          ok: true,
+                          text:
+                            language === 'am'
+                              ? 'አዲስ ሰራተኛ ተመዝግቧል።'
+                              : 'New employee registered.',
+                        });
+                      });
+                    }}
+                    className="p-4 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-2.5"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={empName}
+                      onChange={(e) => setEmpName(e.target.value)}
+                      placeholder="Full Name"
+                      className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={empAmName}
+                      onChange={(e) => setEmpAmName(e.target.value)}
+                      placeholder="ስም (አማርኛ)"
+                      className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={empCode}
+                      onChange={(e) => setEmpCode(e.target.value)}
+                      placeholder="Code (SRH-010)"
+                      className="px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono"
+                    />
+                    <select
+                      value={empRoleTitle}
+                      onChange={(e) => {
+                        setEmpRoleTitle(e.target.value);
+                        const deptMap: Record<string, Employee['department']> = {
+                          Cashier: 'Finance & Store',
+                          Storekeeper: 'Finance & Store',
+                          Barman: 'Bar & Restaurant',
+                          'Head Chef': 'Kitchen',
+                          Cook: 'Kitchen',
+                          'Jebena Buna Server': 'Bar & Restaurant',
+                          Waiter: 'Bar & Restaurant',
+                          Cleaner: 'Cleaning & Facility',
+                        };
+                        setEmpDept(deptMap[e.target.value] ?? 'Management');
+                      }}
+                      className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="Cashier">Cashier</option>
+                      <option value="Storekeeper">Storekeeper</option>
+                      <option value="Barman">Barman</option>
+                      <option value="Head Chef">Head Chef</option>
+                      <option value="Cook">Cook</option>
+                      <option value="Jebena Buna Server">Jebena Buna Server</option>
+                      <option value="Waiter">Waiter</option>
+                      <option value="Cleaner">Cleaner</option>
+                    </select>
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      value={empSalary}
+                      onChange={(e) => setEmpSalary(e.target.value)}
+                      placeholder="Basic ETB"
+                      className="px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3 py-2 bg-[#4D7C5B] hover:bg-[#3d6349] text-white font-bold rounded-lg cursor-pointer"
+                    >
+                      {language === 'am' ? 'ሰራተኛ መዝግብ' : 'Register'}
+                    </button>
+                  </form>
+
+                  {confirmDeleteEmp && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3">
+                      <span className="font-semibold text-rose-900">
+                        {language === 'am'
+                          ? `${confirmDeleteEmp.name} (${confirmDeleteEmp.code}) ይሰረዝ?`
+                          : `Confirm delete ${confirmDeleteEmp.name} (${confirmDeleteEmp.code})?`}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteEmp(null)}
+                          className="px-3 py-1.5 border border-slate-300 bg-white rounded-lg cursor-pointer"
+                        >
+                          {t.common.cancel}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = deleteEmployee(confirmDeleteEmp.id);
+                            setConfirmDeleteEmp(null);
+                            setStaffModalFeedback(
+                              res.ok
+                                ? {
+                                    ok: true,
+                                    text:
+                                      language === 'am'
+                                        ? 'ሰራተኛ ተሰርዟል።'
+                                        : 'Employee deleted.',
+                                  }
+                                : { ok: false, text: res.error ?? 'Failed' }
+                            );
+                          }}
+                          className="px-3 py-1.5 bg-rose-600 text-white font-bold rounded-lg cursor-pointer"
+                        >
+                          {t.common.delete}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                          <th className="py-2.5 px-3">Code</th>
+                          <th className="py-2.5 px-3">Name</th>
+                          <th className="py-2.5 px-3">Role & Dept</th>
+                          <th className="py-2.5 px-3 text-right">Basic Salary</th>
+                          <th className="py-2.5 px-3">Status</th>
+                          <th className="py-2.5 px-3 text-right">
+                            {language === 'am' ? 'ሰርዝ' : 'Delete'}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {db.employees.map((emp) => (
+                          <tr key={emp.id} className="hover:bg-amber-50/30">
+                            <td className="py-2.5 px-3 font-mono text-slate-500">
+                              {emp.employeeCode}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-900">
+                              {emp.name} · {emp.amharicName}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600">
+                              {emp.roleTitle} · {emp.department}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold">
+                              {formatETB(emp.basicSalary)}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <select
+                                value={emp.status}
+                                onChange={(e) =>
+                                  updateEmployeeStatus(emp.id, e.target.value as Employee['status'])
+                                }
+                                className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
+                              >
+                                <option value="Active">Active</option>
+                                <option value="On Leave">On Leave</option>
+                                <option value="Terminated">Terminated</option>
+                              </select>
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmDeleteEmp({
+                                    id: emp.id,
+                                    name: emp.name,
+                                    code: emp.employeeCode,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>{language === 'am' ? 'ሰርዝ' : 'Delete'}</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+        </div>
+      )}
+    </div>
+  );
+};

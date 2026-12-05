@@ -1,0 +1,1366 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "finance", "storekeeper", "barman", "cashier", "waiter", "kitchen", "audit", "itadmin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator grant record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "HotelMeta": {
+      "title": "HotelMeta",
+      "description": "Workspace initialization and catalog hydration state.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "catalogHydrated": {
+          "type": "boolean"
+        },
+        "catalogAutoSeededV1": {
+          "type": "boolean"
+        },
+        "demoPurgedV2": {
+          "type": "boolean"
+        },
+        "hotelName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "catalogHydrated", "hotelName", "createdAt", "updatedAt"]
+    },
+    "SystemUser": {
+      "title": "SystemUser",
+      "description": "Hotel staff RBAC directory entry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amharicName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "finance", "storekeeper", "barman", "cashier", "waiter", "kitchen", "audit", "itadmin"]
+        },
+        "pinCode": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "customModules": {
+          "type": "array"
+        },
+        "customPermissions": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "name", "amharicName", "email", "phone", "role", "active", "createdAt", "updatedAt"]
+    },
+    "UserGrant": {
+      "title": "UserGrant",
+      "description": "Admin-issued Google email grant mapping staff emails to the shared hotel workspace and role.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "finance", "storekeeper", "barman", "cashier", "waiter", "kitchen", "audit", "itadmin"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "workspaceOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "email", "name", "role", "active", "workspaceOwnerUid", "grantedByUid", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Categorized hotel inventory item with WAC and FIFO cost layers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "amharicName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["food_kitchen", "beverages_bar", "housekeeping", "fixed_assets"]
+        },
+        "subCategory": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "brandOrLocation": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "stockInUnit": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lifespan": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "assetStatus": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "kitchenQty": {
+          "type": "number"
+        },
+        "barQty": {
+          "type": "number"
+        },
+        "jebenaQty": {
+          "type": "number"
+        },
+        "minThreshold": {
+          "type": "number"
+        },
+        "wacCost": {
+          "type": "number"
+        },
+        "layers": {
+          "type": "array"
+        },
+        "lastUpdated": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "sku", "name", "amharicName", "category", "unit", "quantity", "minThreshold", "wacCost", "layers", "lastUpdated", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable Stock-In, Stock-Out, and Wastage log.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "type": {
+          "type": "string",
+          "enum": ["stock_in", "stock_out", "wastage"]
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "unitPrice": {
+          "type": "number"
+        },
+        "totalValue": {
+          "type": "number"
+        },
+        "supplierName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "expiryDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "staffName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "wastageReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "recordedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "date", "type", "itemId", "itemName", "unit", "quantity", "unitPrice", "totalValue", "recordedBy", "createdAt"]
+    },
+    "StockRequisition": {
+      "title": "StockRequisition",
+      "description": "Departmental stock requisition submitted by Bar Man / Staff to Store Keeper.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "estimatedValue": {
+          "type": "number"
+        },
+        "department": {
+          "type": "string",
+          "enum": ["Main Store", "Kitchen", "Jebena Buna", "Bar", "Housekeeping", "Cleaning & Facility", "Maintenance"]
+        },
+        "requestTarget": {
+          "type": "string",
+          "enum": ["owner", "storekeeper"]
+        },
+        "requestedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "requestedRole": {
+          "type": "string",
+          "enum": ["owner", "manager", "finance", "storekeeper", "barman", "cashier", "waiter", "kitchen", "audit", "itadmin"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Issued", "Received", "Rejected"]
+        },
+        "handledBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "handledDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "date", "itemId", "itemName", "unit", "quantity", "estimatedValue", "department", "requestedBy", "requestedRole", "status", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Hotel staff member payroll and bank/Telebirr profile.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amharicName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "roleTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "enum": ["Management", "Kitchen", "Bar & Restaurant", "Finance & Store", "Cleaning & Facility", "Security", "IT & Admin"]
+        },
+        "basicSalary": {
+          "type": "number"
+        },
+        "transportAllowance": {
+          "type": "number"
+        },
+        "positionAllowance": {
+          "type": "number"
+        },
+        "bankOrTelebirr": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "hireDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "On Leave", "Terminated"]
+        },
+        "pensionExempt": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "employeeCode", "name", "amharicName", "roleTitle", "department", "basicSalary", "transportAllowance", "positionAllowance", "bankOrTelebirr", "hireDate", "status", "createdAt", "updatedAt"]
+    },
+    "StaffLoan": {
+      "title": "StaffLoan",
+      "description": "Employee loan or salary advance with automated installment tracking.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Loan", "Salary Advance"]
+        },
+        "principalAmount": {
+          "type": "number"
+        },
+        "monthlyInstallment": {
+          "type": "number"
+        },
+        "remainingBalance": {
+          "type": "number"
+        },
+        "issuedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Paid Off"]
+        },
+        "installmentsPaid": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "employeeId", "employeeName", "type", "principalAmount", "monthlyInstallment", "remainingBalance", "issuedDate", "reason", "status", "installmentsPaid", "createdAt", "updatedAt"]
+    },
+    "PayrollRun": {
+      "title": "PayrollRun",
+      "description": "Finalized monthly Ethiopian payroll run.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "monthLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "processedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "processedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "totalGross": {
+          "type": "number"
+        },
+        "totalTax": {
+          "type": "number"
+        },
+        "totalEmployeePension": {
+          "type": "number"
+        },
+        "totalEmployerPension": {
+          "type": "number"
+        },
+        "totalLoanDeductions": {
+          "type": "number"
+        },
+        "totalNetPay": {
+          "type": "number"
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["Pending Owner Approval", "Approved"]
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "approvedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "lines": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "monthKey", "monthLabel", "processedDate", "processedBy", "totalGross", "totalTax", "totalEmployeePension", "totalEmployerPension", "totalLoanDeductions", "totalNetPay", "lines", "createdAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Hotel income sale or expense voucher in ETB.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "type": {
+          "type": "string",
+          "enum": ["income", "expense"]
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Cash", "Bank Transfer", "Telebirr", "CBE Birr", "POS"]
+        },
+        "referenceNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Approved", "Pending", "Rejected"]
+        },
+        "isCredit": {
+          "type": "boolean"
+        },
+        "creditParty": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "creditSettled": {
+          "type": "boolean"
+        },
+        "settledDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "recordedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "date", "type", "category", "description", "amount", "paymentMethod", "referenceNo", "status", "recordedBy", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable hotel system audit event.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "userRole": {
+          "type": "string",
+          "enum": ["owner", "manager", "finance", "storekeeper", "barman", "cashier", "waiter", "kitchen", "audit", "itadmin"]
+        },
+        "module": {
+          "type": "string",
+          "enum": ["POS", "Kitchen", "Bar", "Inventory", "Menu", "Payroll", "Loans", "Finance", "Workflow", "System", "Owner/Manager", "Cashier", "Store", "Audit"]
+        },
+        "action": {
+          "type": "string",
+          "enum": ["CREATE", "UPDATE", "DELETE", "APPROVE", "REJECT", "VOID", "DISCOUNT", "TRANSFER", "PAYROLL_RUN", "BACKUP_RESTORE"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "timestamp", "userName", "userRole", "module", "action", "summary", "createdAt"]
+    },
+    "DiningTable": {
+      "title": "DiningTable",
+      "description": "Restaurant dining or bar table (no hotel rooms or hall rentals).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amharicName": { "type": "string", "maxLength": 80 },
+        "area": { "type": "string", "enum": ["Main Dining", "Terrace", "VIP Lounge"] },
+        "seats": { "type": "number" },
+        "status": { "type": "string", "enum": ["Available", "Occupied", "Bill Requested"] },
+        "activeBillId": { "type": "string", "maxLength": 128 },
+        "waiterName": { "type": "string", "maxLength": 120 },
+        "occupiedSince": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "code", "name", "amharicName", "area", "seats", "status", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Restaurant food or beverage menu item routed to Kitchen or Bar (no butchery).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "amharicName": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "station": { "type": "string", "enum": ["kitchen", "bar", "jebena_buna"] },
+        "price": { "type": "number" },
+        "available": { "type": "boolean" },
+        "unavailableDate": { "type": "string", "maxLength": 20 },
+        "recipe": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "code", "name", "amharicName", "category", "station", "price", "available", "recipe", "updatedAt"]
+    },
+    "PosOrder": {
+      "title": "PosOrder",
+      "description": "POS order ticket routed to Kitchen and/or Bar.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "waiterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "billId", "tableId", "tableName", "waiterName", "items", "createdAt", "updatedAt"]
+    },
+    "PosBill": {
+      "title": "PosBill",
+      "description": "Table bill for POS billing, payment method tracking, and receipt closure.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "tableId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "waiterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Open", "Bill Requested", "Paid", "Voided"] },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "discountReason": { "type": "string", "maxLength": 250 },
+        "approvedBy": { "type": "string", "maxLength": 120 },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Bank Transfer", "Telebirr", "CBE Birr", "POS"] },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "cashierName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "billNumber", "tableId", "tableName", "waiterName", "status", "subtotal", "discountAmount", "totalAmount", "createdAt", "updatedAt"]
+    },
+    "PublicMenuCatalog": {
+      "title": "PublicMenuCatalog",
+      "description": "Public customer-facing QR menu catalog snapshot without cost or internal recipe data.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isPublic": { "type": "boolean" },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "isPublic", "items", "updatedAt"]
+    },
+    "StorePurchase": {
+      "title": "StorePurchase",
+      "description": "Purchased goods recorded by Owner/Manager pending Storekeeper receipt.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "supplierName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "invoiceNumber": { "type": "string", "maxLength": 80 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Pending Store Receipt", "Received"] },
+        "receivedBy": { "type": "string", "maxLength": 120 },
+        "receivedDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "itemId", "itemName", "unit", "quantity", "unitCost", "totalCost", "supplierName", "recordedBy", "status", "createdAt", "updatedAt"]
+    },
+    "StoreReconciliation": {
+      "title": "StoreReconciliation",
+      "description": "Storekeeper and Owner/Manager stock balance reconciliation record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "totalStockInValue": { "type": "number" },
+        "totalStockOutValue": { "type": "number" },
+        "remainingStoreValue": { "type": "number" },
+        "physicalStockValue": { "type": "number" },
+        "varianceAmount": { "type": "number" },
+        "varianceNote": { "type": "string", "maxLength": 400 },
+        "submittedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "submittedRole": { "type": "string", "enum": ["owner", "manager", "finance", "storekeeper", "barman", "cashier", "waiter", "kitchen", "audit", "itadmin"] },
+        "status": { "type": "string", "enum": ["Pending Confirmation", "Reconciled"] },
+        "confirmedBy": { "type": "string", "maxLength": 120 },
+        "confirmedDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "periodLabel", "totalStockInValue", "totalStockOutValue", "remainingStoreValue", "submittedBy", "submittedRole", "status", "createdAt", "updatedAt"]
+    },
+    "BarSale": {
+      "title": "BarSale",
+      "description": "Bar beverage sale (excluding coffee) deducting Bar shelf stock and synced via Bar Bono.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bonoNumber": { "type": "string", "maxLength": 40 },
+        "date": { "type": "string", "maxLength": 20 },
+        "menuItemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "inventoryItemId": { "type": "string", "maxLength": 128 },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Bank Transfer", "Telebirr", "CBE Birr", "POS"] },
+        "isCredit": { "type": "boolean" },
+        "creditParty": { "type": "string", "maxLength": 120 },
+        "creditSettled": { "type": "boolean" },
+        "cashierStatus": { "type": "string", "enum": ["Pending Cashier", "Synced with Cashier", "Voided"] },
+        "syncedBy": { "type": "string", "maxLength": 120 },
+        "syncedAt": { "type": "string", "maxLength": 40 },
+        "voided": { "type": "boolean" },
+        "voidReason": { "type": "string", "maxLength": 250 },
+        "voidedBy": { "type": "string", "maxLength": 120 },
+        "voidedAt": { "type": "string", "maxLength": 40 },
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "menuItemId", "itemName", "quantity", "unitPrice", "totalAmount", "paymentMethod", "recordedBy", "createdAt"]
+    },
+    "KitchenBonoOrder": {
+      "title": "KitchenBonoOrder",
+      "description": "Kitchen Ticket, Butchery/Meat Bono, and standalone Jebena Buna Ticket/Bono synced with Cashier.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bonoNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "ticketType": { "type": "string", "enum": ["kitchen_ticket", "butchery_bono", "jebena_buna"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "menuItemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dishName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Bank Transfer", "Telebirr", "CBE Birr", "POS"] },
+        "isCredit": { "type": "boolean" },
+        "creditParty": { "type": "string", "maxLength": 120 },
+        "creditSettled": { "type": "boolean" },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "cashierStatus": { "type": "string", "enum": ["Pending Cashier", "Synced with Cashier", "Voided"] },
+        "syncedBy": { "type": "string", "maxLength": 120 },
+        "syncedAt": { "type": "string", "maxLength": 40 },
+        "voided": { "type": "boolean" },
+        "voidReason": { "type": "string", "maxLength": 250 },
+        "voidedBy": { "type": "string", "maxLength": 120 },
+        "voidedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "bonoNumber", "date", "menuItemId", "dishName", "quantity", "unitPrice", "totalAmount", "recordedBy", "cashierStatus", "createdAt", "updatedAt"]
+    },
+    "BonoHandoverEntry": {
+      "title": "BonoHandoverEntry",
+      "description": "Cashier shift float, bono allocation, waiter issuance, and end-of-shift settlement ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "eventType": {
+          "type": "string",
+          "enum": ["allocation", "waiter_issue", "replenish_cash", "replenish_transfer_credit", "shift_rollover", "dropbox_count", "bono_exception", "settlement"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending Cashier Acceptance", "Accepted", "Issued", "Replenished", "Rolled Over", "Verified", "Flagged", "Settled"]
+        },
+        "cashierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cashierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "cashierEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "waiterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "waiterName": { "type": "string", "maxLength": 120 },
+        "targetWaiterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetWaiterName": { "type": "string", "maxLength": 120 },
+        "bonoQuantity": { "type": "number" },
+        "bonoValue": { "type": "number" },
+        "denominations": { "type": "array" },
+        "startingCash": { "type": "number" },
+        "returnedUnusedQuantity": { "type": "number" },
+        "usedBonos": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "collectedCash": { "type": "number" },
+        "variance": { "type": "number" },
+        "varianceReason": { "type": "string", "enum": ["Voided/Cancelled", "Shortage", "Over", "Pending Return"] },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Bank Transfer", "Telebirr", "CBE Birr", "POS"] },
+        "creditParty": { "type": "string", "maxLength": 120 },
+        "voucherRef": { "type": "string", "maxLength": 80 },
+        "station": { "type": "string", "enum": ["Bar", "Kitchen", "Jebena Buna"] },
+        "exceptionType": { "type": "string", "enum": ["Customer Walk-Out", "Excess Cash/Bono", "Improper Bono Handling", "Order/Void Error"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "carryover": { "type": "boolean" },
+        "carryoverAccepted": { "type": "boolean" },
+        "highValueAlert": { "type": "boolean" },
+        "openedBy": { "type": "string", "maxLength": 120 },
+        "openedAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "acceptedBy": { "type": "string", "maxLength": 120 },
+        "acceptedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "eventType", "status", "cashierId", "cashierName", "bonoQuantity", "bonoValue", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CashierHandover": {
+      "title": "CashierHandover",
+      "description": "Daily Cashier balance handover to Finance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "totalIncome": { "type": "number" },
+        "totalExpense": { "type": "number" },
+        "netHandoverAmount": { "type": "number" },
+        "creditTotal": { "type": "number" },
+        "cashDigitalTotal": { "type": "number" },
+        "cashierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "openBonoCount": { "type": "number" },
+        "overrideReason": { "type": "string", "maxLength": 400 },
+        "overrideBy": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Submitted to Finance", "Received by Finance"] },
+        "receivedBy": { "type": "string", "maxLength": 120 },
+        "receivedDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "totalIncome", "totalExpense", "netHandoverAmount", "cashierName", "status", "createdAt", "updatedAt"]
+    },
+    "FinanceOwnerSubmission": {
+      "title": "FinanceOwnerSubmission",
+      "description": "Finance summary submission to Hotel Owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "totalIncome": { "type": "number" },
+        "totalExpense": { "type": "number" },
+        "netBalance": { "type": "number" },
+        "submittedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["Submitted to Owner", "Acknowledged by Owner"] },
+        "acknowledgedBy": { "type": "string", "maxLength": 120 },
+        "acknowledgedDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "periodLabel", "totalIncome", "totalExpense", "netBalance", "submittedBy", "status", "createdAt", "updatedAt"]
+    },
+    "BottleReturnEntry": {
+      "title": "BottleReturnEntry",
+      "description": "Empty bottle and crate deposit/return ledger across Bar, Suppliers, and Customers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "partyType": { "type": "string", "enum": ["Customer", "Beer Distributor", "Bar", "Supplier"] },
+        "partyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "direction": { "type": "string", "enum": ["Issued Out", "Returned", "Owed"] },
+        "quantity": { "type": "number" },
+        "returnedQty": { "type": "number" },
+        "returnStatus": { "type": "string", "enum": ["Pending", "Partial Return", "Full Return"] },
+        "unit": { "type": "string", "enum": ["Bottle", "Crate"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Confirmed", "Pending Store Confirmation"] },
+        "confirmedBy": { "type": "string", "maxLength": 120 },
+        "confirmedDate": { "type": "string", "maxLength": 20 },
+        "lastUpdated": { "type": "string", "maxLength": 20 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "itemId", "itemName", "partyType", "partyName", "direction", "quantity", "unit", "recordedBy", "status", "createdAt", "updatedAt"]
+    },
+    "DayLock": {
+      "title": "DayLock",
+      "description": "Operational day lock activated when Finance confirms Cashier handover.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "locked": { "type": "boolean" },
+        "lockedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lockedAt": { "type": "string", "maxLength": 40 },
+        "handoverId": { "type": "string", "maxLength": 128 },
+        "unlockedBy": { "type": "string", "maxLength": 120 },
+        "unlockedAt": { "type": "string", "maxLength": 40 },
+        "unlockReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "locked", "lockedBy", "lockedAt", "createdAt", "updatedAt"]
+    },
+    "RolePermissionConfig": {
+      "title": "RolePermissionConfig",
+      "description": "Live role rights, module access, active status, and salted SHA-256 password verifier.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "manager", "finance", "storekeeper", "barman", "cashier", "waiter", "kitchen", "audit", "itadmin"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amharicLabel": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "modules": { "type": "array" },
+        "capabilities": { "type": "object" },
+        "passwordHash": { "type": "string", "maxLength": 256 },
+        "passwordCustomized": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "role", "label", "amharicLabel", "active", "modules", "capabilities", "passwordCustomized", "updatedAt"]
+    },
+    "JebenaBatchEntry": {
+      "title": "JebenaBatchEntry",
+      "description": "Standalone Jebena Buna brewed coffee pot batch log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "batchCount": { "type": "number" },
+        "cupsEstimated": { "type": "number" },
+        "coffeeKgUsed": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "date", "batchCount", "recordedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user account and assigned RBAC role."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin privileges registry."
+    },
+    "/user_grants/{grantId}": {
+      "schema": { "$ref": "#/entities/UserGrant" },
+      "description": "Admin-granted email-to-role workspace memberships."
+    },
+    "/hotel_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/HotelMeta" },
+      "description": "Hotel workspace metadata and catalog hydration status."
+    },
+    "/system_users/{systemUserId}": {
+      "schema": { "$ref": "#/entities/SystemUser" },
+      "description": "Hotel staff RBAC profiles."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Hotel stock and fixed asset items."
+    },
+    "/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Stock-In, Stock-Out, and Wastage records."
+    },
+    "/requisitions/{requisitionId}": {
+      "schema": { "$ref": "#/entities/StockRequisition" },
+      "description": "Stock requisitions across departments."
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Employee directory and salary records."
+    },
+    "/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/StaffLoan" },
+      "description": "Staff loans and salary advances."
+    },
+    "/payroll_runs/{runId}": {
+      "schema": { "$ref": "#/entities/PayrollRun" },
+      "description": "Monthly payroll run summaries and lines."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "Income and expense ledger entries."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable operational audit log."
+    },
+    "/dining_tables/{tableId}": {
+      "schema": { "$ref": "#/entities/DiningTable" },
+      "description": "Restaurant dining & bar tables."
+    },
+    "/menu_items/{menuId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Food & Beverage menu catalog with recipe mappings."
+    },
+    "/pos_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PosOrder" },
+      "description": "Kitchen and Bar routed POS order tickets."
+    },
+    "/pos_bills/{billId}": {
+      "schema": { "$ref": "#/entities/PosBill" },
+      "description": "Table bills and payment records."
+    },
+    "/public_menu/{docId}": {
+      "schema": { "$ref": "#/entities/PublicMenuCatalog" },
+      "description": "Public customer-facing QR menu snapshot readable without login."
+    },
+    "/store_purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/StorePurchase" },
+      "description": "Owner/Manager store purchases awaiting Storekeeper confirmation."
+    },
+    "/store_reconciliations/{reconciliationId}": {
+      "schema": { "$ref": "#/entities/StoreReconciliation" },
+      "description": "Storekeeper and Owner store balance reconciliations."
+    },
+    "/bar_sales/{saleId}": {
+      "schema": { "$ref": "#/entities/BarSale" },
+      "description": "Bar shelf sales records."
+    },
+    "/kitchen_bonos/{bonoId}": {
+      "schema": { "$ref": "#/entities/KitchenBonoOrder" },
+      "description": "Kitchen Bono food orders synced with Cashier."
+    },
+    "/cashier_handovers/{handoverId}": {
+      "schema": { "$ref": "#/entities/CashierHandover" },
+      "description": "Cashier daily cash/digital handovers to Finance."
+    },
+    "/bono_handover_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/BonoHandoverEntry" },
+      "description": "Cashier float, bono allocation, waiter issuance, and shift settlement ledger."
+    },
+    "/finance_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/FinanceOwnerSubmission" },
+      "description": "Finance submissions to Hotel Owner."
+    },
+    "/bottle_returns/{entryId}": {
+      "schema": { "$ref": "#/entities/BottleReturnEntry" },
+      "description": "Empty bottle and crate return ledger."
+    },
+    "/day_locks/{lockId}": {
+      "schema": { "$ref": "#/entities/DayLock" },
+      "description": "Daily financial closing locks after Finance confirms Cashier handover."
+    },
+    "/role_permissions/{roleId}": {
+      "schema": { "$ref": "#/entities/RolePermissionConfig" },
+      "description": "Persisted role rights, active status, and salted SHA-256 verifiers."
+    },
+    "/jebena_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/JebenaBatchEntry" },
+      "description": "Standalone Jebena Buna brewed pot batch counts."
+    }
+  }
+}

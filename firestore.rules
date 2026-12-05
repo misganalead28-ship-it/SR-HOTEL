@@ -1,0 +1,1440 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Primitives
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailGrantId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 160 && !id.matches('.*[/].*') && id.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'misganalead28@gmail.com';
+    }
+
+    function hasActiveGrant() {
+      return isVerifiedEmail()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/user_grants/$(authEmailLower()))
+        && get(/databases/$(database)/documents/user_grants/$(authEmailLower())).data.active == true;
+    }
+
+    function grantedWorkspaceUid() {
+      return get(/databases/$(database)/documents/user_grants/$(authEmailLower())).data.workspaceOwnerUid;
+    }
+
+    function grantedRole() {
+      return get(/databases/$(database)/documents/user_grants/$(authEmailLower())).data.role;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedEmail() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (hasActiveGrant() && grantedRole() in ['owner', 'itadmin'])
+        )
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerifiedEmail() && request.auth.uid == userId;
+    }
+
+    function canAccessOwnerUid(ownerUidVal) {
+      return isBootstrappedAdmin()
+        || (isVerifiedEmail() && ownerUidVal == request.auth.uid)
+        || (hasActiveGrant() && ownerUidVal == grantedWorkspaceUid());
+    }
+
+    function isRecordOwner() {
+      return isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid);
+    }
+
+    function isValidRole(role) {
+      return role in ['owner', 'manager', 'finance', 'storekeeper', 'barman', 'cashier', 'waiter', 'kitchen', 'audit', 'itadmin'];
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumber(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap: Called on BOTH create & update)
+    // =========================================================================
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidRole(data.role)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserGrant(data) {
+      return data.keys().hasAll(['id', 'email', 'name', 'role', 'active', 'workspaceOwnerUid', 'grantedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'email', 'name', 'role', 'active', 'workspaceOwnerUid', 'grantedByUid', 'createdAt', 'updatedAt'])
+        && isValidEmailGrantId(data.id)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidRole(data.role)
+        && data.active is bool
+        && isValidId(data.workspaceOwnerUid)
+        && isValidId(data.grantedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHotelMeta(data) {
+      return data.keys().hasAll(['ownerUid', 'catalogHydrated', 'hotelName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'catalogHydrated', 'catalogAutoSeededV1', 'demoPurgedV2', 'hotelName', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.catalogHydrated is bool
+        && isOptBool(data, 'catalogAutoSeededV1')
+        && isOptBool(data, 'demoPurgedV2')
+        && data.hotelName is string && data.hotelName.size() >= 1 && data.hotelName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSystemUser(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'amharicName', 'email', 'phone', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'username', 'name', 'amharicName', 'email', 'phone', 'role', 'pinCode', 'active', 'customModules', 'customPermissions', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isOptString(data, 'username', 60)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.amharicName is string && data.amharicName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.phone is string && data.phone.size() <= 40
+        && isValidRole(data.role)
+        && isOptString(data, 'pinCode', 20)
+        && data.active is bool
+        && (!('customModules' in data) || (data.customModules is list && data.customModules.size() <= 10 && (data.customModules.size() == 0 || data.customModules[0] is string)))
+        && (!('customPermissions' in data) || data.customPermissions is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'sku', 'name', 'amharicName', 'category', 'unit', 'quantity', 'minThreshold', 'wacCost', 'layers', 'lastUpdated', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'sku', 'name', 'amharicName', 'category', 'subCategory', 'brandOrLocation', 'unit', 'stockInUnit', 'lifespan', 'assetStatus', 'quantity', 'kitchenQty', 'barQty', 'jebenaQty', 'minThreshold', 'wacCost', 'layers', 'lastUpdated', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.amharicName is string && data.amharicName.size() <= 160
+        && data.category in ['food_kitchen', 'beverages_bar', 'housekeeping', 'fixed_assets']
+        && isOptString(data, 'subCategory', 120)
+        && isOptString(data, 'brandOrLocation', 120)
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && isOptString(data, 'stockInUnit', 80)
+        && isOptString(data, 'lifespan', 60)
+        && isOptString(data, 'assetStatus', 60)
+        && data.quantity is number && data.quantity >= 0
+        && isOptNumber(data, 'kitchenQty')
+        && isOptNumber(data, 'barQty')
+        && isOptNumber(data, 'jebenaQty')
+        && data.minThreshold is number && data.minThreshold >= 0
+        && data.wacCost is number && data.wacCost >= 0
+        && data.layers is list && data.layers.size() <= 50 && (data.layers.size() == 0 || data.layers[0] is map)
+        && data.lastUpdated is string && data.lastUpdated.size() >= 1 && data.lastUpdated.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'type', 'itemId', 'itemName', 'unit', 'quantity', 'unitPrice', 'totalValue', 'recordedBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'type', 'itemId', 'itemName', 'unit', 'quantity', 'unitPrice', 'totalValue', 'supplierName', 'invoiceNumber', 'expiryDate', 'department', 'staffName', 'wastageReason', 'notes', 'recordedBy', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.type in ['stock_in', 'stock_out', 'wastage']
+        && isValidId(data.itemId)
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 200
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && data.quantity is number && data.quantity > 0
+        && data.unitPrice is number && data.unitPrice >= 0
+        && data.totalValue is number && data.totalValue >= 0
+        && isOptString(data, 'supplierName', 160)
+        && isOptString(data, 'invoiceNumber', 80)
+        && isOptString(data, 'expiryDate', 20)
+        && isOptString(data, 'department', 60)
+        && isOptString(data, 'staffName', 120)
+        && isOptString(data, 'wastageReason', 200)
+        && isOptString(data, 'notes', 400)
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStockRequisition(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'itemId', 'itemName', 'unit', 'quantity', 'estimatedValue', 'department', 'requestedBy', 'requestedRole', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'itemId', 'itemName', 'unit', 'quantity', 'estimatedValue', 'department', 'requestTarget', 'requestedBy', 'requestedRole', 'notes', 'status', 'handledBy', 'handledDate', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && isValidId(data.itemId)
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 200
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && data.quantity is number && data.quantity > 0
+        && data.estimatedValue is number && data.estimatedValue >= 0
+        && data.department in ['Main Store', 'Kitchen', 'Jebena Buna', 'Bar', 'Housekeeping', 'Cleaning & Facility', 'Maintenance']
+        && (!('requestTarget' in data) || data.requestTarget in ['owner', 'storekeeper'])
+        && data.requestedBy is string && data.requestedBy.size() >= 1 && data.requestedBy.size() <= 120
+        && isValidRole(data.requestedRole)
+        && isOptString(data, 'notes', 400)
+        && data.status in ['Pending', 'Issued', 'Received', 'Rejected']
+        && isOptString(data, 'handledBy', 120)
+        && isOptString(data, 'handledDate', 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'employeeCode', 'name', 'amharicName', 'roleTitle', 'department', 'basicSalary', 'transportAllowance', 'positionAllowance', 'bankOrTelebirr', 'hireDate', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'employeeCode', 'name', 'amharicName', 'roleTitle', 'department', 'basicSalary', 'transportAllowance', 'positionAllowance', 'bankOrTelebirr', 'hireDate', 'status', 'pensionExempt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.amharicName is string && data.amharicName.size() <= 120
+        && data.roleTitle is string && data.roleTitle.size() >= 1 && data.roleTitle.size() <= 120
+        && data.department in ['Management', 'Kitchen', 'Bar & Restaurant', 'Finance & Store', 'Cleaning & Facility', 'Security', 'IT & Admin']
+        && data.basicSalary is number && data.basicSalary >= 0
+        && data.transportAllowance is number && data.transportAllowance >= 0
+        && data.positionAllowance is number && data.positionAllowance >= 0
+        && data.bankOrTelebirr is string && data.bankOrTelebirr.size() <= 160
+        && data.hireDate is string && data.hireDate.size() >= 1 && data.hireDate.size() <= 20
+        && data.status in ['Active', 'On Leave', 'Terminated']
+        && isOptBool(data, 'pensionExempt')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffLoan(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'employeeId', 'employeeName', 'type', 'principalAmount', 'monthlyInstallment', 'remainingBalance', 'issuedDate', 'reason', 'status', 'installmentsPaid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'employeeId', 'employeeName', 'type', 'principalAmount', 'monthlyInstallment', 'remainingBalance', 'issuedDate', 'reason', 'status', 'installmentsPaid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isValidId(data.employeeId)
+        && data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120
+        && data.type in ['Loan', 'Salary Advance']
+        && data.principalAmount is number && data.principalAmount > 0
+        && data.monthlyInstallment is number && data.monthlyInstallment >= 0
+        && data.remainingBalance is number && data.remainingBalance >= 0
+        && data.issuedDate is string && data.issuedDate.size() >= 1 && data.issuedDate.size() <= 20
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 250
+        && data.status in ['Active', 'Paid Off']
+        && data.installmentsPaid is number && data.installmentsPaid >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayrollRun(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'monthKey', 'monthLabel', 'processedDate', 'processedBy', 'totalGross', 'totalTax', 'totalEmployeePension', 'totalEmployerPension', 'totalLoanDeductions', 'totalNetPay', 'lines', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'monthKey', 'monthLabel', 'processedDate', 'processedBy', 'totalGross', 'totalTax', 'totalEmployeePension', 'totalEmployerPension', 'totalLoanDeductions', 'totalNetPay', 'approvalStatus', 'approvedBy', 'approvedDate', 'lines', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.monthKey is string && data.monthKey.size() >= 1 && data.monthKey.size() <= 20
+        && data.monthLabel is string && data.monthLabel.size() >= 1 && data.monthLabel.size() <= 40
+        && data.processedDate is string && data.processedDate.size() >= 1 && data.processedDate.size() <= 20
+        && data.processedBy is string && data.processedBy.size() >= 1 && data.processedBy.size() <= 120
+        && data.totalGross is number && data.totalGross >= 0
+        && data.totalTax is number && data.totalTax >= 0
+        && data.totalEmployeePension is number && data.totalEmployeePension >= 0
+        && data.totalEmployerPension is number && data.totalEmployerPension >= 0
+        && data.totalLoanDeductions is number && data.totalLoanDeductions >= 0
+        && data.totalNetPay is number && data.totalNetPay >= 0
+        && (!('approvalStatus' in data) || data.approvalStatus in ['Pending Owner Approval', 'Approved'])
+        && isOptString(data, 'approvedBy', 120)
+        && isOptString(data, 'approvedDate', 20)
+        && data.lines is list && data.lines.size() <= 200 && (data.lines.size() == 0 || data.lines[0] is map)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidFinancialTransaction(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'type', 'category', 'description', 'amount', 'paymentMethod', 'referenceNo', 'status', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'type', 'category', 'description', 'amount', 'paymentMethod', 'referenceNo', 'status', 'isCredit', 'creditParty', 'creditSettled', 'settledDate', 'recordedBy', 'approvedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.type in ['income', 'expense']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 100
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && data.amount is number && data.amount > 0
+        && data.paymentMethod in ['Cash', 'Bank Transfer', 'Telebirr', 'CBE Birr', 'POS']
+        && data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 80
+        && data.status in ['Approved', 'Pending', 'Rejected']
+        && isOptBool(data, 'isCredit')
+        && isOptString(data, 'creditParty', 120)
+        && isOptBool(data, 'creditSettled')
+        && isOptString(data, 'settledDate', 20)
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120
+        && isOptString(data, 'approvedBy', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLogEntry(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'timestamp', 'userName', 'userRole', 'module', 'action', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'timestamp', 'userName', 'userRole', 'module', 'action', 'summary', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.timestamp is string && data.timestamp.size() >= 1 && data.timestamp.size() <= 40
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && isValidRole(data.userRole)
+        && data.module in ['POS', 'Kitchen', 'Bar', 'Inventory', 'Menu', 'Payroll', 'Loans', 'Finance', 'Workflow', 'System', 'Owner/Manager', 'Cashier', 'Store', 'Audit']
+        && data.action in ['CREATE', 'UPDATE', 'DELETE', 'APPROVE', 'REJECT', 'VOID', 'DISCOUNT', 'TRANSFER', 'PAYROLL_RUN', 'BACKUP_RESTORE']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDiningTable(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'code', 'name', 'amharicName', 'area', 'seats', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'code', 'name', 'amharicName', 'area', 'seats', 'status', 'activeBillId', 'waiterName', 'occupiedSince', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 20
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.amharicName is string && data.amharicName.size() <= 80
+        && data.area in ['Main Dining', 'Terrace', 'VIP Lounge']
+        && data.seats is number && data.seats >= 1 && data.seats <= 30
+        && data.status in ['Available', 'Occupied', 'Bill Requested']
+        && isOptString(data, 'activeBillId', 128)
+        && isOptString(data, 'waiterName', 120)
+        && isOptString(data, 'occupiedSince', 40)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'code', 'name', 'amharicName', 'category', 'station', 'price', 'available', 'recipe', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'code', 'name', 'amharicName', 'category', 'station', 'price', 'available', 'unavailableDate', 'recipe', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.amharicName is string && data.amharicName.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.station in ['kitchen', 'bar', 'jebena_buna']
+        && data.price is number && data.price > 0
+        && data.available is bool
+        && isOptString(data, 'unavailableDate', 20)
+        && data.recipe is list && data.recipe.size() <= 30 && (data.recipe.size() == 0 || data.recipe[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPosOrder(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'billId', 'tableId', 'tableName', 'waiterName', 'items', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'billId', 'tableId', 'tableName', 'waiterName', 'items', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isValidId(data.billId)
+        && isValidId(data.tableId)
+        && data.tableName is string && data.tableName.size() >= 1 && data.tableName.size() <= 80
+        && data.waiterName is string && data.waiterName.size() >= 1 && data.waiterName.size() <= 120
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 100 && data.items[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPosBill(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'billNumber', 'tableId', 'tableName', 'waiterName', 'status', 'subtotal', 'discountAmount', 'totalAmount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'billNumber', 'tableId', 'tableName', 'waiterName', 'status', 'subtotal', 'discountAmount', 'discountReason', 'approvedBy', 'totalAmount', 'paymentMethod', 'paidAt', 'cashierName', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.billNumber is string && data.billNumber.size() >= 1 && data.billNumber.size() <= 40
+        && isValidId(data.tableId)
+        && data.tableName is string && data.tableName.size() >= 1 && data.tableName.size() <= 80
+        && data.waiterName is string && data.waiterName.size() >= 1 && data.waiterName.size() <= 120
+        && data.status in ['Open', 'Bill Requested', 'Paid', 'Voided']
+        && data.subtotal is number && data.subtotal >= 0
+        && data.discountAmount is number && data.discountAmount >= 0
+        && isOptString(data, 'discountReason', 250)
+        && isOptString(data, 'approvedBy', 120)
+        && data.totalAmount is number && data.totalAmount >= 0
+        && (!('paymentMethod' in data) || data.paymentMethod in ['Cash', 'Bank Transfer', 'Telebirr', 'CBE Birr', 'POS'])
+        && isOptString(data, 'paidAt', 40)
+        && isOptString(data, 'cashierName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicMenuCatalog(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'isPublic', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'isPublic', 'items', 'updatedAt'])
+        && data.id == 'catalog'
+        && isValidId(data.ownerUid)
+        && data.isPublic == true
+        && data.items is list && data.items.size() <= 200 && (data.items.size() == 0 || data.items[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStorePurchase(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'itemId', 'itemName', 'unit', 'quantity', 'unitCost', 'totalCost', 'supplierName', 'recordedBy', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'itemId', 'itemName', 'unit', 'quantity', 'unitCost', 'totalCost', 'supplierName', 'invoiceNumber', 'recordedBy', 'status', 'receivedBy', 'receivedDate', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && isValidId(data.itemId)
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 200
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && data.quantity is number && data.quantity > 0
+        && data.unitCost is number && data.unitCost >= 0
+        && data.totalCost is number && data.totalCost >= 0
+        && data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 160
+        && isOptString(data, 'invoiceNumber', 80)
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120
+        && data.status in ['Pending Store Receipt', 'Received']
+        && isOptString(data, 'receivedBy', 120)
+        && isOptString(data, 'receivedDate', 20)
+        && isOptString(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreReconciliation(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'periodLabel', 'totalStockInValue', 'totalStockOutValue', 'remainingStoreValue', 'submittedBy', 'submittedRole', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'periodLabel', 'totalStockInValue', 'totalStockOutValue', 'remainingStoreValue', 'physicalStockValue', 'varianceAmount', 'varianceNote', 'submittedBy', 'submittedRole', 'status', 'confirmedBy', 'confirmedDate', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.periodLabel is string && data.periodLabel.size() >= 1 && data.periodLabel.size() <= 120
+        && data.totalStockInValue is number && data.totalStockInValue >= 0
+        && data.totalStockOutValue is number && data.totalStockOutValue >= 0
+        && data.remainingStoreValue is number && data.remainingStoreValue >= 0
+        && isOptNumber(data, 'physicalStockValue')
+        && (!('varianceAmount' in data) || data.varianceAmount is number)
+        && isOptString(data, 'varianceNote', 400)
+        && data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 120
+        && isValidRole(data.submittedRole)
+        && data.status in ['Pending Confirmation', 'Reconciled']
+        && isOptString(data, 'confirmedBy', 120)
+        && isOptString(data, 'confirmedDate', 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBarSale(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'menuItemId', 'itemName', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'recordedBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'bonoNumber', 'date', 'menuItemId', 'itemName', 'inventoryItemId', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'cashierStatus', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'transactionId', 'recordedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isOptString(data, 'bonoNumber', 40)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && isValidId(data.menuItemId)
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 200
+        && isOptString(data, 'inventoryItemId', 128)
+        && data.quantity is number && data.quantity > 0
+        && data.unitPrice is number && data.unitPrice >= 0
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.paymentMethod in ['Cash', 'Bank Transfer', 'Telebirr', 'CBE Birr', 'POS']
+        && isOptBool(data, 'isCredit')
+        && isOptString(data, 'creditParty', 120)
+        && isOptBool(data, 'creditSettled')
+        && (!('cashierStatus' in data) || data.cashierStatus in ['Pending Cashier', 'Synced with Cashier', 'Voided'])
+        && isOptString(data, 'syncedBy', 120)
+        && isOptString(data, 'syncedAt', 40)
+        && isOptBool(data, 'voided')
+        && isOptString(data, 'voidReason', 250)
+        && isOptString(data, 'voidedBy', 120)
+        && isOptString(data, 'voidedAt', 40)
+        && isOptString(data, 'transactionId', 128)
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidKitchenBonoOrder(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'bonoNumber', 'date', 'menuItemId', 'dishName', 'quantity', 'unitPrice', 'totalAmount', 'recordedBy', 'cashierStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'bonoNumber', 'ticketType', 'date', 'menuItemId', 'dishName', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'recordedBy', 'cashierStatus', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.bonoNumber is string && data.bonoNumber.size() >= 1 && data.bonoNumber.size() <= 40
+        && (!('ticketType' in data) || data.ticketType in ['kitchen_ticket', 'butchery_bono', 'jebena_buna'])
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && isValidId(data.menuItemId)
+        && data.dishName is string && data.dishName.size() >= 1 && data.dishName.size() <= 200
+        && data.quantity is number && data.quantity > 0
+        && data.unitPrice is number && data.unitPrice >= 0
+        && data.totalAmount is number && data.totalAmount >= 0
+        && (!('paymentMethod' in data) || data.paymentMethod in ['Cash', 'Bank Transfer', 'Telebirr', 'CBE Birr', 'POS'])
+        && isOptBool(data, 'isCredit')
+        && isOptString(data, 'creditParty', 120)
+        && isOptBool(data, 'creditSettled')
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120
+        && data.cashierStatus in ['Pending Cashier', 'Synced with Cashier', 'Voided']
+        && isOptString(data, 'syncedBy', 120)
+        && isOptString(data, 'syncedAt', 40)
+        && isOptBool(data, 'voided')
+        && isOptString(data, 'voidReason', 250)
+        && isOptString(data, 'voidedBy', 120)
+        && isOptString(data, 'voidedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function canCreateBonoHandover(data) {
+      return isAdmin() || (hasActiveGrant() && (
+        (data.eventType == 'allocation' && grantedRole() in ['owner', 'manager'])
+        || (data.eventType in ['waiter_issue', 'replenish_cash', 'replenish_transfer_credit', 'shift_rollover', 'settlement'] && grantedRole() in ['cashier', 'owner', 'manager'])
+        || (data.eventType in ['dropbox_count', 'bono_exception'] && grantedRole() in ['owner', 'manager', 'audit', 'cashier', 'itadmin'])
+      ));
+    }
+
+    function isValidBonoHandoverEntry(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'eventType', 'status', 'cashierId', 'cashierName', 'bonoQuantity', 'bonoValue', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'eventType', 'status', 'cashierId', 'cashierName', 'cashierEmail', 'waiterId', 'waiterName', 'targetWaiterId', 'targetWaiterName', 'bonoQuantity', 'bonoValue', 'denominations', 'startingCash', 'returnedUnusedQuantity', 'usedBonos', 'expectedCash', 'collectedCash', 'variance', 'varianceReason', 'paymentMethod', 'creditParty', 'voucherRef', 'station', 'exceptionType', 'notes', 'transactionId', 'carryover', 'carryoverAccepted', 'highValueAlert', 'openedBy', 'openedAt', 'createdBy', 'acceptedBy', 'acceptedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.eventType in ['allocation', 'waiter_issue', 'replenish_cash', 'replenish_transfer_credit', 'shift_rollover', 'dropbox_count', 'bono_exception', 'settlement']
+        && data.status in ['Pending Cashier Acceptance', 'Accepted', 'Issued', 'Replenished', 'Rolled Over', 'Verified', 'Flagged', 'Settled']
+        && isValidId(data.cashierId)
+        && data.cashierName is string && data.cashierName.size() >= 1 && data.cashierName.size() <= 120
+        && (!('cashierEmail' in data) || (data.cashierEmail is string && data.cashierEmail.size() >= 3 && data.cashierEmail.size() <= 160))
+        && (!('waiterId' in data) || isValidId(data.waiterId))
+        && isOptString(data, 'waiterName', 120)
+        && (!('targetWaiterId' in data) || isValidId(data.targetWaiterId))
+        && isOptString(data, 'targetWaiterName', 120)
+        && data.bonoQuantity is number && data.bonoQuantity >= 0
+        && data.bonoValue is number && data.bonoValue >= 0
+        && (!('denominations' in data) || (data.denominations is list && data.denominations.size() <= 30 && (data.denominations.size() == 0 || data.denominations[0] is map)))
+        && isOptNumber(data, 'startingCash')
+        && isOptNumber(data, 'returnedUnusedQuantity')
+        && isOptNumber(data, 'usedBonos')
+        && (!('expectedCash' in data) || data.expectedCash is number)
+        && isOptNumber(data, 'collectedCash')
+        && (!('variance' in data) || data.variance is number)
+        && (!('varianceReason' in data) || data.varianceReason in ['Voided/Cancelled', 'Shortage', 'Over', 'Pending Return'])
+        && (!('paymentMethod' in data) || data.paymentMethod in ['Cash', 'Bank Transfer', 'Telebirr', 'CBE Birr', 'POS'])
+        && isOptString(data, 'creditParty', 120)
+        && isOptString(data, 'voucherRef', 80)
+        && (!('station' in data) || data.station in ['Bar', 'Kitchen', 'Jebena Buna'])
+        && (!('exceptionType' in data) || data.exceptionType in ['Customer Walk-Out', 'Excess Cash/Bono', 'Improper Bono Handling', 'Order/Void Error'])
+        && isOptString(data, 'notes', 400)
+        && isOptString(data, 'transactionId', 128)
+        && isOptBool(data, 'carryover')
+        && isOptBool(data, 'carryoverAccepted')
+        && isOptBool(data, 'highValueAlert')
+        && isOptString(data, 'openedBy', 120)
+        && isOptString(data, 'openedAt', 40)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120
+        && isOptString(data, 'acceptedBy', 120)
+        && isOptString(data, 'acceptedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCashierHandover(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'totalIncome', 'totalExpense', 'netHandoverAmount', 'cashierName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'totalIncome', 'totalExpense', 'netHandoverAmount', 'creditTotal', 'cashDigitalTotal', 'cashierName', 'notes', 'openBonoCount', 'overrideReason', 'overrideBy', 'status', 'receivedBy', 'receivedDate', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.totalIncome is number && data.totalIncome >= 0
+        && data.totalExpense is number && data.totalExpense >= 0
+        && data.netHandoverAmount is number
+        && isOptNumber(data, 'creditTotal')
+        && (!('cashDigitalTotal' in data) || data.cashDigitalTotal is number)
+        && data.cashierName is string && data.cashierName.size() >= 1 && data.cashierName.size() <= 120
+        && isOptString(data, 'notes', 400)
+        && isOptNumber(data, 'openBonoCount')
+        && isOptString(data, 'overrideReason', 400)
+        && isOptString(data, 'overrideBy', 120)
+        && data.status in ['Submitted to Finance', 'Received by Finance']
+        && isOptString(data, 'receivedBy', 120)
+        && isOptString(data, 'receivedDate', 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceOwnerSubmission(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'periodLabel', 'totalIncome', 'totalExpense', 'netBalance', 'submittedBy', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'periodLabel', 'totalIncome', 'totalExpense', 'netBalance', 'submittedBy', 'notes', 'status', 'acknowledgedBy', 'acknowledgedDate', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.periodLabel is string && data.periodLabel.size() >= 1 && data.periodLabel.size() <= 120
+        && data.totalIncome is number && data.totalIncome >= 0
+        && data.totalExpense is number && data.totalExpense >= 0
+        && data.netBalance is number
+        && data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 120
+        && isOptString(data, 'notes', 400)
+        && data.status in ['Submitted to Owner', 'Acknowledged by Owner']
+        && isOptString(data, 'acknowledgedBy', 120)
+        && isOptString(data, 'acknowledgedDate', 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBottleReturnEntry(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'itemId', 'itemName', 'partyType', 'partyName', 'direction', 'quantity', 'unit', 'recordedBy', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'itemId', 'itemName', 'partyType', 'partyName', 'direction', 'quantity', 'returnedQty', 'returnStatus', 'unit', 'notes', 'recordedBy', 'status', 'confirmedBy', 'confirmedDate', 'lastUpdated', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && isValidId(data.itemId)
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 200
+        && data.partyType in ['Customer', 'Beer Distributor', 'Bar', 'Supplier']
+        && data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 120
+        && data.direction in ['Issued Out', 'Returned', 'Owed']
+        && data.quantity is number && data.quantity > 0
+        && isOptNumber(data, 'returnedQty')
+        && (!('returnStatus' in data) || data.returnStatus in ['Pending', 'Partial Return', 'Full Return'])
+        && data.unit in ['Bottle', 'Crate']
+        && isOptString(data, 'notes', 400)
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120
+        && data.status in ['Confirmed', 'Pending Store Confirmation']
+        && isOptString(data, 'confirmedBy', 120)
+        && isOptString(data, 'confirmedDate', 20)
+        && isOptString(data, 'lastUpdated', 20)
+        && isOptString(data, 'updatedBy', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDayLock(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'locked', 'lockedBy', 'lockedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'locked', 'lockedBy', 'lockedAt', 'handoverId', 'unlockedBy', 'unlockedAt', 'unlockReason', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.locked is bool
+        && data.lockedBy is string && data.lockedBy.size() >= 1 && data.lockedBy.size() <= 120
+        && data.lockedAt is string && data.lockedAt.size() >= 1 && data.lockedAt.size() <= 40
+        && isOptString(data, 'handoverId', 128)
+        && isOptString(data, 'unlockedBy', 120)
+        && isOptString(data, 'unlockedAt', 40)
+        && isOptString(data, 'unlockReason', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRolePermissionConfig(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'role', 'label', 'amharicLabel', 'active', 'modules', 'capabilities', 'passwordCustomized', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'role', 'label', 'amharicLabel', 'active', 'modules', 'capabilities', 'passwordHash', 'passwordCustomized', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && isValidRole(data.role)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.amharicLabel is string && data.amharicLabel.size() <= 120
+        && data.active is bool
+        && data.modules is list && data.modules.size() <= 10 && (data.modules.size() == 0 || data.modules[0] is string)
+        && data.capabilities is map
+        && isOptString(data, 'passwordHash', 256)
+        && data.passwordCustomized is bool
+        && isOptString(data, 'updatedBy', 120)
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJebenaBatchEntry(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'date', 'batchCount', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'batchCount', 'cupsEstimated', 'coffeeKgUsed', 'notes', 'recordedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
+        && data.batchCount is number && data.batchCount >= 1
+        && isOptNumber(data, 'cupsEstimated')
+        && isOptNumber(data, 'coffeeKgUsed')
+        && isOptString(data, 'notes', 400)
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && (isAdmin() || (hasActiveGrant() && incoming().role == grantedRole()))) ||
+          isAdmin()
+        );
+      allow update: if isVerifiedEmail()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && hasActiveGrant() && incoming().role == grantedRole() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /user_grants/{grantId} {
+      allow get: if isVerifiedEmail()
+        && isValidEmailGrantId(grantId)
+        && ((request.auth.token.email is string && grantId == authEmailLower()) || isAdmin());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && existing().grantedByUid == request.auth.uid) || (hasActiveGrant() && existing().workspaceOwnerUid == grantedWorkspaceUid());
+      allow create: if isAdmin()
+        && isValidEmailGrantId(grantId)
+        && isValidUserGrant(incoming())
+        && incoming().id == grantId
+        && incoming().email.lower() == grantId
+        && canAccessOwnerUid(incoming().workspaceOwnerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidEmailGrantId(grantId)
+        && isValidUserGrant(incoming())
+        && incoming().id == existing().id
+        && incoming().email.lower() == grantId
+        && incoming().workspaceOwnerUid == existing().workspaceOwnerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'grantedByUid', 'updatedAt']);
+      allow delete: if isAdmin() && isValidEmailGrantId(grantId);
+    }
+
+    match /hotel_meta/{metaId} {
+      allow get: if isVerifiedEmail()
+        && isValidId(metaId)
+        && (isAdmin() || metaId == 'meta-' + request.auth.uid || (hasActiveGrant() && metaId == 'workspace') || (resource != null && isRecordOwner()));
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(metaId)
+        && isValidHotelMeta(incoming())
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(metaId)
+        && isValidHotelMeta(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isRecordOwner() || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['catalogHydrated', 'catalogAutoSeededV1', 'demoPurgedV2', 'hotelName', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(metaId);
+    }
+
+    match /system_users/{systemUserId} {
+      allow get: if isVerifiedEmail() && isValidId(systemUserId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(systemUserId)
+        && isValidSystemUser(incoming())
+        && incoming().id == systemUserId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(systemUserId)
+        && isValidSystemUser(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isRecordOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'name', 'amharicName', 'email', 'phone', 'role', 'pinCode', 'active', 'customModules', 'customPermissions', 'updatedAt']))
+        );
+      allow delete: if isValidId(systemUserId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /inventory/{itemId} {
+      allow get: if isVerifiedEmail() && isValidId(itemId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().id == itemId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isRecordOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['subCategory', 'brandOrLocation', 'lifespan', 'assetStatus', 'quantity', 'kitchenQty', 'barQty', 'jebenaQty', 'minThreshold', 'wacCost', 'layers', 'lastUpdated', 'updatedAt']))
+        );
+      allow delete: if isValidId(itemId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /movements/{movementId} {
+      allow get: if isVerifiedEmail() && isValidId(movementId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(movementId)
+        && isValidStockMovement(incoming())
+        && incoming().id == movementId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/inventory/$(incoming().itemId));
+      allow update: if false;
+      allow delete: if isValidId(movementId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /requisitions/{requisitionId} {
+      allow get: if isVerifiedEmail() && isValidId(requisitionId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(requisitionId)
+        && isValidStockRequisition(incoming())
+        && incoming().id == requisitionId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/inventory/$(incoming().itemId));
+      allow update: if isVerifiedEmail()
+        && isValidId(requisitionId)
+        && isValidStockRequisition(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().status == 'Pending'
+            && incoming().status in ['Issued', 'Rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'handledBy', 'handledDate', 'updatedAt'])
+          ) ||
+          (
+            isRecordOwner()
+            && existing().status == 'Issued'
+            && incoming().status == 'Received'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(requisitionId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isVerifiedEmail() && isValidId(employeeId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().id == employeeId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isRecordOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(employeeId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /loans/{loanId} {
+      allow get: if isVerifiedEmail() && isValidId(loanId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(loanId)
+        && isValidStaffLoan(incoming())
+        && incoming().id == loanId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/employees/$(incoming().employeeId));
+      allow update: if isVerifiedEmail()
+        && isValidId(loanId)
+        && isValidStaffLoan(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().status == 'Active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['remainingBalance', 'installmentsPaid', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(loanId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /payroll_runs/{runId} {
+      allow get: if isVerifiedEmail() && isValidId(runId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(runId)
+        && isValidPayrollRun(incoming())
+        && incoming().id == runId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedEmail()
+        && isValidId(runId)
+        && isValidPayrollRun(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && incoming().approvalStatus == 'Approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvedBy', 'approvedDate', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(runId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /transactions/{txId} {
+      allow get: if isVerifiedEmail() && isValidId(txId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(txId)
+        && isValidFinancialTransaction(incoming())
+        && incoming().id == txId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(txId)
+        && isValidFinancialTransaction(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().status in ['Pending', 'Approved']
+            && incoming().status in ['Approved', 'Rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'updatedAt'])
+          ) ||
+          (
+            isRecordOwner()
+            && existing().isCredit == true
+            && existing().creditSettled == false
+            && incoming().creditSettled == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['creditSettled', 'settledDate', 'paymentMethod', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(txId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isVerifiedEmail() && isValidId(logId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(logId)
+        && isValidAuditLogEntry(incoming())
+        && incoming().id == logId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    match /dining_tables/{tableId} {
+      allow get: if isVerifiedEmail() && isValidId(tableId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(tableId)
+        && isValidDiningTable(incoming())
+        && incoming().id == tableId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(tableId)
+        && isValidDiningTable(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isRecordOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeBillId', 'waiterName', 'occupiedSince', 'updatedAt']))
+        );
+      allow delete: if isValidId(tableId) && isAdmin();
+    }
+
+    match /menu_items/{menuId} {
+      allow get: if isVerifiedEmail() && isValidId(menuId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(menuId)
+        && isValidMenuItem(incoming())
+        && incoming().id == menuId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(menuId)
+        && isValidMenuItem(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isRecordOwner());
+      allow delete: if isValidId(menuId) && isAdmin();
+    }
+
+    match /pos_orders/{orderId} {
+      allow get: if isVerifiedEmail() && isValidId(orderId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(orderId)
+        && isValidPosOrder(incoming())
+        && incoming().id == orderId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/pos_bills/$(incoming().billId));
+      allow update: if isVerifiedEmail()
+        && isValidId(orderId)
+        && isValidPosOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().billId == existing().billId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isRecordOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt']))
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /pos_bills/{billId} {
+      allow get: if isVerifiedEmail() && isValidId(billId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(billId)
+        && isValidPosBill(incoming())
+        && incoming().id == billId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(billId)
+        && isValidPosBill(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().status in ['Open', 'Bill Requested']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'subtotal', 'discountAmount', 'discountReason', 'approvedBy', 'totalAmount', 'paymentMethod', 'paidAt', 'cashierName', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(billId) && isAdmin();
+    }
+
+    match /public_menu/{docId} {
+      allow get: if isValidId(docId) && docId == 'catalog' && resource.data.isPublic == true;
+      allow list: if false;
+      allow create: if isVerifiedEmail()
+        && isValidId(docId)
+        && docId == 'catalog'
+        && isValidPublicMenuCatalog(incoming())
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (hasActiveGrant() && grantedRole() in ['owner', 'itadmin', 'manager', 'cashier', 'barman', 'kitchen', 'audit']) || incoming().ownerUid == request.auth.uid);
+      allow update: if isVerifiedEmail()
+        && isValidId(docId)
+        && docId == 'catalog'
+        && isValidPublicMenuCatalog(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && canAccessOwnerUid(existing().ownerUid)
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (hasActiveGrant() && grantedRole() in ['owner', 'itadmin', 'manager', 'cashier', 'barman', 'kitchen', 'audit']) || existing().ownerUid == request.auth.uid);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /store_purchases/{purchaseId} {
+      allow get: if isVerifiedEmail() && isValidId(purchaseId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(purchaseId)
+        && isValidStorePurchase(incoming())
+        && incoming().id == purchaseId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(purchaseId)
+        && isValidStorePurchase(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().status == 'Pending Store Receipt'
+            && incoming().status == 'Received'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'receivedBy', 'receivedDate', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(purchaseId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /store_reconciliations/{reconciliationId} {
+      allow get: if isVerifiedEmail() && isValidId(reconciliationId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(reconciliationId)
+        && isValidStoreReconciliation(incoming())
+        && incoming().id == reconciliationId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(reconciliationId)
+        && isValidStoreReconciliation(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().status == 'Pending Confirmation'
+            && incoming().status == 'Reconciled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confirmedBy', 'confirmedDate', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(reconciliationId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /bar_sales/{saleId} {
+      allow get: if isVerifiedEmail() && isValidId(saleId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(saleId)
+        && isValidBarSale(incoming())
+        && incoming().id == saleId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedEmail()
+        && isValidId(saleId)
+        && isValidBarSale(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && incoming().cashierStatus in ['Synced with Cashier', 'Voided']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['cashierStatus', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'transactionId', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(saleId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /kitchen_bonos/{bonoId} {
+      allow get: if isVerifiedEmail() && isValidId(bonoId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(bonoId)
+        && isValidKitchenBonoOrder(incoming())
+        && incoming().id == bonoId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(bonoId)
+        && isValidKitchenBonoOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().cashierStatus in ['Pending Cashier', 'Synced with Cashier']
+            && incoming().cashierStatus in ['Synced with Cashier', 'Voided']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['cashierStatus', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(bonoId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /bono_handover_entries/{entryId} {
+      allow get: if isVerifiedEmail() && isValidId(entryId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(entryId)
+        && isValidBonoHandoverEntry(incoming())
+        && incoming().id == entryId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && canCreateBonoHandover(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(entryId)
+        && isValidBonoHandoverEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().eventType == 'allocation'
+            && existing().status == 'Pending Cashier Acceptance'
+            && incoming().status == 'Accepted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedBy', 'acceptedAt', 'updatedAt'])
+            && (isAdmin() || (hasActiveGrant() && grantedRole() == 'cashier'
+              && 'cashierEmail' in existing()
+              && existing().cashierEmail.lower() == authEmailLower()))
+          ) ||
+          (
+            existing().eventType == 'shift_rollover'
+            && incoming().carryoverAccepted == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['carryoverAccepted', 'acceptedBy', 'acceptedAt', 'updatedAt'])
+            && (isAdmin() || isRecordOwner())
+          )
+        );
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    match /cashier_handovers/{handoverId} {
+      allow get: if isVerifiedEmail() && isValidId(handoverId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(handoverId)
+        && isValidCashierHandover(incoming())
+        && incoming().id == handoverId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(handoverId)
+        && isValidCashierHandover(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().status == 'Submitted to Finance'
+            && incoming().status == 'Received by Finance'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'receivedBy', 'receivedDate', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(handoverId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /finance_submissions/{submissionId} {
+      allow get: if isVerifiedEmail() && isValidId(submissionId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(submissionId)
+        && isValidFinanceOwnerSubmission(incoming())
+        && incoming().id == submissionId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(submissionId)
+        && isValidFinanceOwnerSubmission(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && existing().status == 'Submitted to Owner'
+            && incoming().status == 'Acknowledged by Owner'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acknowledgedBy', 'acknowledgedDate', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(submissionId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /bottle_returns/{entryId} {
+      allow get: if isVerifiedEmail() && isValidId(entryId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(entryId)
+        && isValidBottleReturnEntry(incoming())
+        && incoming().id == entryId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(entryId)
+        && isValidBottleReturnEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['returnedQty', 'returnStatus', 'status', 'confirmedBy', 'confirmedDate', 'lastUpdated', 'updatedBy', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(entryId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /day_locks/{lockId} {
+      allow get: if isVerifiedEmail() && isValidId(lockId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(lockId)
+        && isValidDayLock(incoming())
+        && incoming().id == lockId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail()
+        && isValidId(lockId)
+        && isValidDayLock(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isRecordOwner()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['locked', 'lockedBy', 'lockedAt', 'handoverId', 'unlockedBy', 'unlockedAt', 'unlockReason', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(lockId) && (isAdmin() || isRecordOwner());
+    }
+
+    match /role_permissions/{roleId} {
+      allow get: if isVerifiedEmail() && isValidId(roleId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(roleId)
+        && isValidRolePermissionConfig(incoming())
+        && incoming().id == roleId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && (!('createdAt' in incoming()) || incoming().createdAt == request.time)
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (hasActiveGrant() && grantedRole() in ['owner', 'manager', 'audit', 'itadmin']) || incoming().ownerUid == request.auth.uid);
+      allow update: if isVerifiedEmail()
+        && isValidId(roleId)
+        && isValidRolePermissionConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().role == existing().role
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isRecordOwner()
+            && (incoming().ownerUid == request.auth.uid || (hasActiveGrant() && grantedRole() in ['owner', 'manager', 'audit', 'itadmin']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'amharicLabel', 'active', 'modules', 'capabilities', 'passwordHash', 'passwordCustomized', 'updatedBy', 'updatedAt']))
+        );
+      allow delete: if isValidId(roleId) && isAdmin();
+    }
+
+    match /jebena_batches/{batchId} {
+      allow get: if isVerifiedEmail() && isValidId(batchId) && (isAdmin() || isRecordOwner());
+      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && canAccessOwnerUid(existing().ownerUid));
+      allow create: if isVerifiedEmail()
+        && isValidId(batchId)
+        && isValidJebenaBatchEntry(incoming())
+        && incoming().id == batchId
+        && canAccessOwnerUid(incoming().ownerUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(batchId) && (isAdmin() || isRecordOwner());
+    }
+  }
+}
