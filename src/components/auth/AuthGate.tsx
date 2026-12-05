@@ -146,7 +146,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     if (externalError === 'ACCESS_PENDING_ADMIN') {
       const emailLabel = pendingUserEmail ? ` (${pendingUserEmail})` : '';
       return language === 'am'
-        ? `ይህ የGoogle መለያ${emailLabel} ገና አልጸደቀም። ባለቤቱ (Misganalead28@gmail.com) በAdministration -> Staff Login Accounts ውስጥ ፈቃድ እንዲሰጡ ይጠይቁ ወይም ከታች በUsername እና Password ይግቡ።`
+        ? `ይህ የGoogle መለያ${emailLabel} ገና አልጸደቀም። ባለቤቱ (Misganalead28@gmail.com) በOwner -> Staff Login Accounts ውስጥ ፈቃድ እንዲሰጡ ይጠይቁ ወይም ከታች በUsername እና Password ይግቡ።`
         : `This Google account${emailLabel} is not approved yet. Ask the Owner (Misganalead28@gmail.com) to approve/add this email under Staff Login Accounts, or sign in with Username & Password below.`;
     }
     if (externalError === 'EMAIL_NOT_VERIFIED') {

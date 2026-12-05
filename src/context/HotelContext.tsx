@@ -4661,7 +4661,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const receiveStorePurchase: HotelContextValue['receiveStorePurchase'] = (purchaseId) => {
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     const purchase = db.storePurchases.find((p) => p.id === purchaseId);
-    if (!purchase || purchase.status !== 'Pending Store Receipt') {
+    if (!purchase || String(purchase.status ?? '').trim().toLowerCase() === 'received') {
       return { ok: false, error: 'Purchase not found or already received.' };
     }
     const target = db.inventory.find((i) => i.id === purchase.itemId);
@@ -6324,7 +6324,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       !isAuthenticated ||
       !['owner', 'manager', 'audit', 'cashier', 'itadmin'].includes(activeUser.role)
     ) {
-      return { ok: false, error: 'Only Administration, Owner, Manager, or Cashier can record Locked Drop Box counts.' };
+      return { ok: false, error: 'Only Audit, Owner, Manager, or Cashier can record Locked Drop Box counts.' };
     }
     const resolvedOpenedBy = (openedBy || activeUser.name).trim();
     if (!resolvedOpenedBy) {
@@ -6554,8 +6554,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ok: false,
         error:
           prefs.language === 'am'
-            ? `ያልተዘጉ የአስተናጋጅ ቦኖዎች (${unsettledWaiterFloats.length}) ወይም ያልተረጋገጡ ካሪኦቨር (${unconfirmedCarryovers.length}) ስላሉ ያለ ባለቤት / ሥራ አስኪያጅ / አድሚኒስትሬሽን ማረጋገጫ ቀኑን መዝጋት አይቻልም።`
-            : `Shift Close Gate: ${unsettledWaiterFloats.length} waiter(s) still hold open bonos and ${unconfirmedCarryovers.length} carryover(s) are unconfirmed. Settle first or log an Owner/Manager/Admin override.`,
+            ? `ያልተዘጉ የአስተናጋጅ ቦኖዎች (${unsettledWaiterFloats.length}) ወይም ያልተረጋገጡ ካሪኦቨር (${unconfirmedCarryovers.length}) ስላሉ ያለ ባለቤት / ሥራ አስኪያጅ / ኦዲት ማረጋገጫ ቀኑን መዝጋት አይቻልም።`
+            : `Shift Close Gate: ${unsettledWaiterFloats.length} waiter(s) still hold open bonos and ${unconfirmedCarryovers.length} carryover(s) are unconfirmed. Settle first or log an Owner/Manager/Audit override.`,
       };
     }
 
@@ -7965,7 +7965,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const deleteSystemUser: HotelContextValue['deleteSystemUser'] = async (id) => {
     if (!isAuthenticated) return { ok: false, error: 'Not authenticated.' };
     if (!permissions.canManageUsers) {
-      return { ok: false, error: 'Only Owner, Manager, or Administration can remove staff accounts.' };
+      return { ok: false, error: 'Only Owner, Manager, or Audit can remove staff accounts.' };
     }
     const target = db.users.find((u) => u.id === id);
     if (!target) return { ok: false, error: 'User not found.' };
@@ -8042,8 +8042,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ok: false,
         error:
           prefs.language === 'am'
-            ? 'የስራ ድርሻ መብቶችን ማስተካከል የሚችሉት ባለቤት፣ ሥራ አስኪያጅ ወይም አድሚኒስትሬሽን ብቻ ናቸው።'
-            : 'Only Owner, Manager, or Administration can update role rights and passwords.',
+            ? 'የስራ ድርሻ መብቶችን ማስተካከል የሚችሉት ባለቤት፣ ሥራ አስኪያጅ ወይም ኦዲት ብቻ ናቸው።'
+            : 'Only Owner, Manager, or Audit can update role rights and passwords.',
       };
     }
     if (activeUser.role !== 'owner' && (role === 'owner' || role === 'itadmin')) {
