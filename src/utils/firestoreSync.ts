@@ -168,7 +168,11 @@ export function toRolePermissionPayload(
     active: Boolean(rp.active),
     modules: Array.isArray(rp.modules) ? rp.modules.slice(0, 10) : [],
     capabilities: rp.capabilities ?? {},
-    ...(includeVerifier && rp.passwordHash ? { passwordHash: rp.passwordHash } : {}),
+    ...(includeVerifier && rp.passwordHash
+      ? { passwordHash: rp.passwordHash }
+      : includeVerifier && rp.passwordCustomized === false
+      ? { passwordHash: '' }
+      : {}),
     passwordCustomized: Boolean(rp.passwordCustomized),
     ...(rp.updatedBy ? { updatedBy: clip(rp.updatedBy, LIMITS.NAME) } : {}),
     updatedAt: serverTimestamp(),
@@ -856,6 +860,16 @@ export async function syncUserGrantToFirestore(
       grantedByUid: grantModel.grantedByUid,
       updatedAt: serverTimestamp(),
     });
+  }
+}
+
+export async function removeUserGrantFromFirestore(email?: string | null): Promise<void> {
+  const emailLower = normalizeEmail(email ?? '');
+  if (!isValidEmailFormat(emailLower) || isBootstrappedAdminEmail(emailLower)) return;
+  try {
+    await deleteDoc(doc(db, 'user_grants', emailLower));
+  } catch {
+    // Non-fatal if grant doc does not exist
   }
 }
 

@@ -15,6 +15,25 @@ const AUTH_FILE = path.join(DATA_DIR, 'auth-users.json');
 const OPS_FILE = path.join(DATA_DIR, 'ops-state.json');
 const ROLE_PERMS_FILE = path.join(DATA_DIR, 'role-permissions.json');
 
+const SESSION_COOKIE_NAME = 'srh_session';
+const FIREBASE_CONFIG_FILE = path.resolve(__dirname, 'firebase-applet-config.json');
+
+interface FirebasePublicConfig {
+  apiKey?: string;
+  projectId?: string;
+}
+
+function loadFirebasePublicConfig(): FirebasePublicConfig {
+  try {
+    if (!fs.existsSync(FIREBASE_CONFIG_FILE)) return {};
+    return JSON.parse(fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf8')) as FirebasePublicConfig;
+  } catch {
+    return {};
+  }
+}
+
+const FIREBASE_PUBLIC_CONFIG = loadFirebasePublicConfig();
+
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 function getTokenSecret(): string {
   const envSecret = (process.env.AUTH_TOKEN_SECRET || '').trim();
@@ -621,22 +640,190 @@ function verifySessionToken(token: string): SessionPayload | null {
   }
 }
 
+function parseCookies(req: Request): Record<string, string> {
+  const raw = String(req.headers.cookie || '');
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return req.secure || forwardedProto === 'https';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${12 * 60 * 60}`,
+    ...(isHttps ? ['SameSite=None', 'Secure', 'Partitioned'] : ['SameSite=Lax']),
+  ];
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    ...(isHttps ? ['SameSite=None', 'Secure', 'Partitioned'] : ['SameSite=Lax']),
+  ];
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function hasValidCookieCsrf(req: Request): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
+  if (String(req.headers['x-requested-with'] || '').trim() === 'XMLHttpRequest') return true;
+  const origin = String(req.headers.origin || '').trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
+
+async function verifyFirebaseSession(idToken: string): Promise<SessionPayload | null> {
+  const apiKey = (FIREBASE_PUBLIC_CONFIG.apiKey || '').trim();
+  if (!apiKey || !idToken) return null;
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        displayName?: string;
+        disabled?: boolean;
+      }>;
+    };
+    const fbUser = data.users?.[0];
+    if (!fbUser || fbUser.disabled || !fbUser.emailVerified || !fbUser.email) return null;
+
+    const emailLower = fbUser.email.trim().toLowerCase();
+    const store = loadAuthStore();
+    const matched = store.users.find((u) => u.email.trim().toLowerCase() === emailLower);
+    const isBootOwner = emailLower === 'misganalead28@gmail.com';
+    if (!isBootOwner && (!matched || !matched.active)) {
+      return null;
+    }
+
+    const role: ServerRole = isBootOwner ? 'owner' : matched!.role;
+    const ownerRecord = store.users.find((u) => u.role === 'owner');
+    const resolvedUser = matched ?? (isBootOwner ? ownerRecord : undefined);
+
+    return {
+      userId: resolvedUser?.id ?? fbUser.localId ?? 'usr-owner',
+      username: resolvedUser?.username ?? (isBootOwner ? 'owner' : emailLower),
+      role,
+      name: resolvedUser?.name ?? fbUser.displayName ?? fbUser.email,
+      amharicName: resolvedUser?.amharicName ?? fbUser.displayName ?? 'ባለቤት',
+      email: emailLower,
+      exp: Date.now() + 60 * 60 * 1000,
+    };
+  } catch {
+    return null;
+  }
+}
+
 interface AuthedRequest extends Request {
   authSession?: SessionPayload;
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
+async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
   const authHeader = String(req.headers.authorization || '');
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  if (!match) {
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const firebaseMatch = authHeader.match(/^Firebase\s+(.+)$/i);
+
+  let session: SessionPayload | null = null;
+  let usedCookie = false;
+
+  if (bearerMatch) {
+    session = verifySessionToken(bearerMatch[1].trim());
+  } else if (firebaseMatch) {
+    session = await verifyFirebaseSession(firebaseMatch[1].trim());
+  } else {
+    const cookies = parseCookies(req);
+    const cookieToken = cookies[SESSION_COOKIE_NAME];
+    if (cookieToken) {
+      if (!hasValidCookieCsrf(req)) {
+        res.status(403).json({ error: 'Cross-site request validation failed.' });
+        return;
+      }
+      session = verifySessionToken(cookieToken);
+      usedCookie = Boolean(session);
+    }
+  }
+
+  if (!session) {
+    if (usedCookie) clearSessionCookie(req, res);
     res.status(401).json({ error: 'Authentication required' });
     return;
   }
-  const session = verifySessionToken(match[1].trim());
-  if (!session) {
-    res.status(401).json({ error: 'Session expired or invalid token' });
+
+  const store = loadAuthStore();
+  const matchedUser = store.users.find((u) => u.id === session!.userId);
+  const rolePerms = loadRolePermissionsStore();
+  const rolePerm = rolePerms.find((rp) => rp.role === (matchedUser?.role ?? session!.role));
+
+  if (matchedUser && !matchedUser.active) {
+    if (usedCookie) clearSessionCookie(req, res);
+    res.status(403).json({
+      error: 'ይህ ክፍል/ተጠቃሚ ታግዷል። / Access for this role or account is currently disabled.',
+    });
     return;
   }
+  if (rolePerm && rolePerm.active === false && (matchedUser?.role ?? session.role) !== 'owner') {
+    if (usedCookie) clearSessionCookie(req, res);
+    res.status(403).json({
+      error: 'ይህ ክፍል/ተጠቃሚ ታግዷል። / Access for this role or account is currently disabled.',
+    });
+    return;
+  }
+
+  if (matchedUser) {
+    session = {
+      ...session,
+      username: matchedUser.username,
+      role: matchedUser.role,
+      name: matchedUser.name,
+      amharicName: matchedUser.amharicName,
+      email: matchedUser.email,
+    };
+  }
+
   req.authSession = session;
   next();
 }
@@ -1096,10 +1283,12 @@ async function createApp() {
       amharicName: adminUser.amharicName,
       email: adminUser.email,
     });
+    setSessionCookie(req, res, token);
 
     res.status(201).json({
       token,
       user: sanitizePublicUser(adminUser),
+      rolePermissions: loadRolePermissionsStore().map(sanitizeRolePermissionDto),
     });
   });
 
@@ -1221,6 +1410,7 @@ async function createApp() {
           'kitchen',
           'finance',
           'audit',
+          'itadmin',
           'waiter',
         ];
         for (const r of defaultRolePriority) {
@@ -1243,8 +1433,7 @@ async function createApp() {
       // Custom username or role username login
       if (
         envAdminPass &&
-        (username === 'admin' ||
-          username === 'owner' ||
+        (username === 'owner' ||
           (storedOwner && username === storedOwner.username) ||
           email === 'misganalead28@gmail.com')
       ) {
@@ -1306,7 +1495,9 @@ async function createApp() {
               if (!isRoleEnabled(mappedRole)) {
                 sawDisabledMatch = true;
               } else {
-                const existing = store.users.find((u) => u.role === mappedRole);
+                const existing =
+                  store.users.find((u) => u.role === mappedRole && u.active) ??
+                  store.users.find((u) => u.role === mappedRole);
                 if (existing && !existing.active) {
                   sawDisabledMatch = true;
                 } else {
@@ -1341,34 +1532,52 @@ async function createApp() {
       amharicName: matchedUser.amharicName,
       email: matchedUser.email,
     });
+    setSessionCookie(req, res, token);
 
     res.json({
       token,
-      user: sanitizeAdminUser(matchedUser),
+      user: sanitizePublicUser(matchedUser),
       rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
     });
   });
 
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
     const store = loadAuthStore();
+    const rolePerms = loadRolePermissionsStore();
     const user = store.users.find((u) => u.id === req.authSession?.userId);
     if (user && !user.active) {
       res.status(403).json({ error: 'Account disabled' });
       return;
     }
+    const publicUser = user
+      ? sanitizePublicUser(user)
+      : {
+          id: req.authSession!.userId,
+          username: req.authSession!.username,
+          name: req.authSession!.name,
+          amharicName: req.authSession!.amharicName,
+          email: req.authSession!.email,
+          phone: '',
+          role: req.authSession!.role,
+          active: true,
+        };
+    const refreshedToken = signSessionToken({
+      userId: publicUser.id,
+      username: publicUser.username,
+      role: publicUser.role,
+      name: publicUser.name,
+      amharicName: publicUser.amharicName,
+      email: publicUser.email,
+    });
     res.json({
-      user: user
-        ? sanitizePublicUser(user)
-        : {
-            id: req.authSession!.userId,
-            username: req.authSession!.username,
-            name: req.authSession!.name,
-            amharicName: req.authSession!.amharicName,
-            email: req.authSession!.email,
-            phone: '',
-            role: req.authSession!.role,
-            active: true,
-          },
+      token: refreshedToken,
+      user: publicUser,
+      rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
     });
   });
 
@@ -1483,67 +1692,155 @@ async function createApp() {
     }
 
     const rawNewPass = typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+    const resetToDefault = Boolean(req.body?.resetToDefault);
+    const hasRoleUsername = typeof req.body?.roleUsername === 'string' && req.body.roleUsername.trim().length > 0;
+    const requestedRoleUsername = hasRoleUsername
+      ? normalizeUsername(req.body.roleUsername)
+      : '';
+
+    if (hasRoleUsername && requestedRoleUsername.length < 2) {
+      res.status(400).json({ error: 'Role username must be at least 2 letters or numbers.' });
+      return;
+    }
+
     let nextPassHash = current.passwordHash;
     let nextCustomized = Boolean(current.passwordCustomized);
+    const meta = DEFAULT_ROLE_META[targetRole];
+    const store = loadAuthStore();
+    const now = new Date().toISOString();
 
-    if (rawNewPass.length > 0) {
-      if (rawNewPass.length < 4 || rawNewPass.length > 128) {
-        res.status(400).json({ error: 'Role password must be between 4 and 128 characters.' });
+    if (resetToDefault) {
+      const defaultUsername = meta.defaultUsername;
+      const defaultPass = SERVER_DEFAULT_ROLE_PASSWORDS[targetRole];
+      if (store.users.some((u) => u.role !== targetRole && u.username === defaultUsername)) {
+        res.status(409).json({
+          error: `Default username "${defaultUsername}" is currently used by another role account.`,
+        });
         return;
       }
-      nextPassHash = hashPassword(rawNewPass);
-      nextCustomized = true;
-
-      const store = loadAuthStore();
-      const now = new Date().toISOString();
-      let updatedAnyUser = false;
+      nextPassHash = undefined;
+      nextCustomized = false;
+      const resetHash = hashPassword(defaultPass);
+      let updatedPrimary = false;
       store.users = store.users.map((u) => {
         if (u.role === targetRole) {
-          updatedAnyUser = true;
-          return { ...u, passwordHash: nextPassHash!, updatedAt: now };
+          if (!updatedPrimary) {
+            updatedPrimary = true;
+            return {
+              ...u,
+              username: defaultUsername,
+              passwordHash: resetHash,
+              active: true,
+              updatedAt: now,
+            };
+          }
+          return { ...u, passwordHash: resetHash, updatedAt: now };
         }
         return u;
       });
-      if (!updatedAnyUser) {
-        const meta = DEFAULT_ROLE_META[targetRole];
+      if (!updatedPrimary) {
         store.users.push({
           id: `usr-${targetRole === 'storekeeper' ? 'store' : targetRole}`,
-          username: meta.defaultUsername,
+          username: defaultUsername,
           name: meta.defaultName,
           amharicName: meta.defaultAmharicName,
           email:
             targetRole === 'owner'
               ? 'misganalead28@gmail.com'
-              : `${meta.defaultUsername}@sidamarediethotel.et`,
+              : `${defaultUsername}@sidamarediethotel.et`,
           phone: '+251 916 821 004',
           role: targetRole,
           active: true,
-          passwordHash: nextPassHash,
+          passwordHash: resetHash,
           createdAt: now,
           updatedAt: now,
         });
       }
       store.adminClaimed = true;
       saveAuthStore(store);
+    } else {
+      if (
+        hasRoleUsername &&
+        store.users.some((u) => u.role !== targetRole && u.username === requestedRoleUsername)
+      ) {
+        res.status(409).json({
+          error: `Username "${requestedRoleUsername}" is already used by another account.`,
+        });
+        return;
+      }
+
+      if (rawNewPass.length > 0) {
+        if (rawNewPass.length < 4 || rawNewPass.length > 128) {
+          res.status(400).json({ error: 'Role password must be between 4 and 128 characters.' });
+          return;
+        }
+        nextPassHash = hashPassword(rawNewPass);
+        nextCustomized = true;
+      }
+
+      if (rawNewPass.length > 0 || hasRoleUsername) {
+        const targetUsername = hasRoleUsername ? requestedRoleUsername : meta.defaultUsername;
+        let updatedPrimary = false;
+        store.users = store.users.map((u) => {
+          if (u.role === targetRole) {
+            const nextUser = {
+              ...u,
+              ...(rawNewPass.length > 0 && nextPassHash ? { passwordHash: nextPassHash } : {}),
+              ...(!updatedPrimary && hasRoleUsername ? { username: targetUsername } : {}),
+              updatedAt: now,
+            };
+            updatedPrimary = true;
+            return nextUser;
+          }
+          return u;
+        });
+        if (!updatedPrimary) {
+          store.users.push({
+            id: `usr-${targetRole === 'storekeeper' ? 'store' : targetRole}`,
+            username: targetUsername,
+            name: meta.defaultName,
+            amharicName: meta.defaultAmharicName,
+            email:
+              targetRole === 'owner'
+                ? 'misganalead28@gmail.com'
+                : `${targetUsername}@sidamarediethotel.et`,
+            phone: '+251 916 821 004',
+            role: targetRole,
+            active: true,
+            passwordHash: nextPassHash ?? hashPassword(SERVER_DEFAULT_ROLE_PASSWORDS[targetRole]),
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+        store.adminClaimed = true;
+        saveAuthStore(store);
+      }
     }
 
     const updatedRole: StoredRolePermission = {
       ...current,
-      active: nextActive,
+      active: resetToDefault ? true : nextActive,
       modules: nextModules,
       capabilities: nextCaps,
-      ...(nextPassHash ? { passwordHash: nextPassHash } : {}),
       passwordCustomized: nextCustomized,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
       updatedBy: req.authSession.name,
     };
+    if (nextPassHash) {
+      updatedRole.passwordHash = nextPassHash;
+    } else {
+      delete updatedRole.passwordHash;
+    }
 
     rolePerms[idx] = updatedRole;
     saveRolePermissionsStore(rolePerms);
 
+    const primaryRoleUser = store.users.find((u) => u.role === targetRole);
     res.json({
       rolePermission: sanitizeRolePermissionDto(updatedRole),
       rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
+      roleUsername: primaryRoleUser?.username ?? meta.defaultUsername,
+      users: store.users.map(sanitizePublicUser),
     });
   });
 
@@ -1714,7 +2011,8 @@ async function createApp() {
       return;
     }
 
-    const customModules = Array.isArray(req.body?.customModules)
+    const hasCustomModulesField = Array.isArray(req.body?.customModules);
+    const customModules = hasCustomModulesField
       ? req.body.customModules.filter((m: unknown): m is ServerModule =>
           typeof m === 'string' && VALID_MODULES.has(m as ServerModule)
         )
@@ -1741,10 +2039,14 @@ async function createApp() {
       active: nextActive,
       passwordHash: nextHash,
       pinCode: nextPin,
-      ...(customModules ? { customModules } : {}),
       ...(customPermissions ? { customPermissions } : {}),
       updatedAt: new Date().toISOString(),
     };
+    if (customModules && customModules.length > 0) {
+      updated.customModules = customModules;
+    } else if (hasCustomModulesField) {
+      delete updated.customModules;
+    }
 
     store.users[idx] = updated;
     saveAuthStore(store);

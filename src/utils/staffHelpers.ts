@@ -34,6 +34,19 @@ export const DEFAULT_ROLE_PASSWORDS: Record<UserRole, string> = {
   waiter: 'waiter123',
 };
 
+export const DEFAULT_ROLE_USERNAMES: Record<UserRole, string> = {
+  owner: 'owner',
+  manager: 'manager',
+  cashier: 'cashier',
+  storekeeper: 'storekeeper',
+  barman: 'barman',
+  kitchen: 'kitchen',
+  finance: 'finance',
+  audit: 'audit',
+  itadmin: 'itadmin',
+  waiter: 'waiter',
+};
+
 export const ROLE_DISPLAY_META: Record<
   UserRole,
   { label: string; amharicLabel: string; defaultModules: AppModule[] }

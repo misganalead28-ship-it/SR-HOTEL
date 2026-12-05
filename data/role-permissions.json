@@ -96,7 +96,9 @@
       "canUpdateKdsBar": false,
       "canVoidOrDiscountWithoutApproval": false
     },
-    "passwordCustomized": false
+    "passwordCustomized": false,
+    "updatedAt": "2026-12-05T13:53:51.941Z",
+    "updatedBy": "Kidist Zenebe"
   },
   {
     "id": "storekeeper",

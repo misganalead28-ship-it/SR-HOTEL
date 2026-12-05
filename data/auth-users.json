@@ -38,10 +38,10 @@
       "phone": "+251 913 604 892",
       "role": "cashier",
       "active": true,
-      "passwordHash": "scrypt:34eb58d4bbf42bc676ef57eebf6b8c82:b62e070890669debb51e3d0eda927fab40a3868bbdf927bd9c1c2a10c160188416baf48d59d414dc09fb0e61ef2b92a4fa419964d09f784408393a9594fa81f4",
+      "passwordHash": "scrypt:594de1327b7269ab17fdfebd2a718988:36472b4eb65e548ac28ba0bd2dc8cd333ce6b8ffc939e2efb5d0883a097f23e5ef3497d6d8763af23ba9cb5a0d5f09319b9628987f6579895d5fdaa9c65f3de4",
       "pinHash": "scrypt:73e3d0bb978a61c70d25e2cb58530176:e5e41d43922fa9b7d9335b39d6991b1136de7b6f5efc504b7739196b65c7e63669cf4f64fa98b6009ded2f95d568ebf22e0b8516ac0de4d053dcefe13ed0986e",
       "createdAt": "2026-12-02T08:25:31.416Z",
-      "updatedAt": "2026-12-02T08:25:31.416Z"
+      "updatedAt": "2026-12-05T13:53:51.941Z"
     },
     {
       "id": "usr-store",

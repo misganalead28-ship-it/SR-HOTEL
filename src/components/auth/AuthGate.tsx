@@ -141,7 +141,23 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setSigningIn(false);
   };
 
-  const activeError = errorMsg ?? externalError ?? null;
+  const formattedExternalError = React.useMemo(() => {
+    if (!externalError) return null;
+    if (externalError === 'ACCESS_PENDING_ADMIN') {
+      const emailLabel = pendingUserEmail ? ` (${pendingUserEmail})` : '';
+      return language === 'am'
+        ? `ይህ የGoogle መለያ${emailLabel} ገና አልጸደቀም። ባለቤቱ (Misganalead28@gmail.com) በAdministration -> Staff Login Accounts ውስጥ ፈቃድ እንዲሰጡ ይጠይቁ ወይም ከታች በUsername እና Password ይግቡ።`
+        : `This Google account${emailLabel} is not approved yet. Ask the Owner (Misganalead28@gmail.com) to approve/add this email under Staff Login Accounts, or sign in with Username & Password below.`;
+    }
+    if (externalError === 'EMAIL_NOT_VERIFIED') {
+      return language === 'am'
+        ? 'የGoogle ኢሜይልዎ ገና አልተረጋገጠም። እባክዎ ኢሜይልዎን ያረጋግጡ ወይም ከታች በUsername እና Password ይግቡ።'
+        : 'Your Google account email is not verified. Verify your email or sign in with Username & Password below.';
+    }
+    return externalError;
+  }, [externalError, language, pendingUserEmail]);
+
+  const activeError = errorMsg ?? formattedExternalError ?? null;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between p-4 sm:p-8 text-slate-900">
@@ -205,28 +221,36 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </div>
           )}
 
-          {pendingUserEmail && onRetryWorkspace ? (
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={onRetryWorkspace}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-[#D97706] hover:bg-amber-700 rounded-lg transition-colors cursor-pointer"
-              >
-                <RefreshCw className="w-4 h-4" />
-                <span>{language === 'am' ? 'እንደገና ሞክር' : 'Retry Connection'}</span>
-              </button>
-              {onSignOut && (
+          {pendingUserEmail && onRetryWorkspace && (
+            <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+              <div className="text-[11px] font-semibold text-slate-700 truncate">
+                {language === 'am' ? 'የGoogle መለያ:' : 'Signed-in Google account:'}{' '}
+                <span className="font-mono text-slate-900">{pendingUserEmail}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => void onSignOut()}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                  onClick={onRetryWorkspace}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#D97706] hover:bg-amber-700 rounded-lg transition-colors cursor-pointer"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>{language === 'am' ? 'ውጣ' : 'Sign Out'}</span>
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{language === 'am' ? 'እንደገና ሞክር' : 'Retry Connection'}</span>
                 </button>
-              )}
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={() => void onSignOut()}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{language === 'am' ? 'Google ውጣ' : 'Sign Out Google'}</span>
+                  </button>
+                )}
+              </div>
             </div>
-          ) : needsAdminSetup ? (
+          )}
+
+          {needsAdminSetup ? (
             <form onSubmit={handleAdminSetupSubmit} className="space-y-3 text-xs">
               <div className="p-3 rounded-lg bg-[#ECFDF5] border border-emerald-200 text-emerald-950 leading-relaxed flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#4D7C5B] shrink-0 mt-0.5" />
@@ -361,8 +385,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     autoFocus
                     autoComplete="username"
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder={language === 'am' ? 'የተጠቃሚ ስም (Username)' : 'Enter username'}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder={
+                      language === 'am'
+                        ? 'Hotel ወይም የተጠቃሚ ስም (Username)'
+                        : 'Hotel or username (e.g. Hotel, owner, cashier)'
+                    }
                     className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-lg bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
                 </div>
@@ -380,7 +411,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     required
                     autoComplete="current-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
                     placeholder="••••••••"
                     className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
@@ -406,7 +440,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </form>
           )}
 
-          {!(pendingUserEmail && onRetryWorkspace) && !needsAdminSetup && (
+          {!needsAdminSetup && (
             <div className="pt-2 border-t border-slate-100">
               <button
                 type="button"

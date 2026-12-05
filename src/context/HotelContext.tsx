@@ -85,8 +85,10 @@ import {
   ensureUserProfileAndWorkspace,
   fsWriteBundle,
   getMetaDocId,
+  isValidEmailFormat,
   LIMITS,
   normalizeEmail,
+  removeUserGrantFromFirestore,
   sanitizeId,
   seedDatabaseToFirestore,
   syncPublicMenuCatalog,
@@ -122,12 +124,14 @@ import { computePayrollLine, round2 } from '../utils/payrollTax';
 import {
   buildDefaultRolePermissionConfigs,
   DEFAULT_ROLE_PASSWORDS,
+  DEFAULT_ROLE_USERNAMES,
   findActiveWaiterById,
   hasDuplicatePaymentReference,
   hashPasswordSaltedSha256,
   isHighValueBonoEntry,
   resolveActiveWaiters,
   resolveEffectivePermissions,
+  ROLE_DISPLAY_META,
   verifyPasswordSaltedSha256,
 } from '../utils/staffHelpers';
 
@@ -177,12 +181,13 @@ function mergeRolePermissionLists(
   return defaults.map((def) => {
     const upd = byRole.get(def.role);
     if (!upd) return def;
+    const isExplicitlyReset = upd.passwordCustomized === false && !upd.passwordHash;
     return {
       ...def,
       ...upd,
       modules: Array.isArray(upd.modules) && upd.modules.length > 0 ? upd.modules : def.modules,
       capabilities: { ...def.capabilities, ...(upd.capabilities ?? {}) },
-      passwordHash: upd.passwordHash ?? def.passwordHash,
+      passwordHash: isExplicitlyReset ? undefined : upd.passwordHash || def.passwordHash,
       passwordCustomized:
         typeof upd.passwordCustomized === 'boolean'
           ? upd.passwordCustomized
@@ -887,7 +892,14 @@ interface HotelContextValue {
     modules: AppModule[];
     capabilities: Record<PermissionCapabilityKey, boolean>;
     newPassword?: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+    roleUsername?: string;
+    resetToDefault?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    username?: string;
+    resetPasswordHint?: string;
+  }>;
   restoreBackup: (backup: HotelDatabase) => void;
   wipeTestData: (scope: TestWipeScope) => Promise<{ deletedDocs: number }>;
 }
@@ -989,6 +1001,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [terminalSessionUserId, setTerminalSessionUserId] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
   const [opsHydrated, setOpsHydrated] = useState(false);
+
+  const authTokenRef = useRef<string | null>(authToken);
+  authTokenRef.current = authToken;
+  const serverUserRef = useRef<SystemUser | null>(serverUser);
+  serverUserRef.current = serverUser;
 
   const [db, setDb] = useState<HotelDatabase>(EMPTY_DB);
 
@@ -1101,19 +1118,49 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [prefs]);
 
-  // Check backend password-auth status
+  // Check backend password-auth status and restore active HttpOnly cookie session if present
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/auth/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
+    Promise.all([
+      fetch('/api/auth/status')
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+      fetch('/api/auth/me', { credentials: 'include' })
+        .then(async (res) => (res.ok ? res.json().catch(() => null) : null))
+        .catch(() => null),
+    ])
+      .then(async ([statusData, meData]) => {
         if (cancelled) return;
-        if (data && typeof data.needsAdminSetup === 'boolean') {
-          setNeedsAdminSetup(data.needsAdminSetup);
+        if (statusData && typeof statusData.needsAdminSetup === 'boolean') {
+          setNeedsAdminSetup(statusData.needsAdminSetup);
         }
-      })
-      .catch(() => {
-        // Ignore if running in static environment without Node API
+        if (meData && meData.user && !auth.currentUser && !authTokenRef.current) {
+          const u = meData.user as ServerUserDto;
+          const mappedUser: SystemUser = {
+            id: u.id,
+            username: u.username,
+            name: u.name,
+            amharicName: u.amharicName || u.name,
+            email: u.email,
+            phone: u.phone || '',
+            role: u.role,
+            ...(Array.isArray(u.customModules) ? { customModules: u.customModules } : {}),
+            ...(u.customPermissions ? { customPermissions: u.customPermissions } : {}),
+            active: u.active,
+          };
+          const restoredToken =
+            typeof meData.token === 'string' && meData.token ? meData.token : 'cookie-session';
+          const serverRPs = Array.isArray(meData.rolePermissions)
+            ? (meData.rolePermissions as RolePermissionConfig[])
+            : undefined;
+          setAuthToken(restoredToken);
+          setServerUser(mappedUser);
+          setAuthRole(u.role);
+          setAuthError(null);
+          setTerminalSessionUserId(null);
+          setPrefs((p) => ({ ...p, activeUserId: u.id }));
+          await hydratePasswordWorkspace(restoredToken, mappedUser, serverRPs);
+        }
       })
       .finally(() => {
         if (!cancelled) setServerStatusReady(true);
@@ -1131,12 +1178,18 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setAuthError(null);
       setTerminalSessionUserId(null);
       if (!user) {
-        if (!authToken) {
+        if (!authTokenRef.current) {
           setWorkspaceReady(false);
           setWorkspaceOwnerUid(null);
           setDb(EMPTY_DB);
         }
         return;
+      }
+      // Clear any prior password-session state so Google Auth and Password Auth never mix
+      if (authTokenRef.current || serverUserRef.current) {
+        setAuthToken(null);
+        setServerUser(null);
+        setOpsHydrated(false);
       }
       setWorkspaceReady(false);
       ensureUserProfileAndWorkspace(user)
@@ -1153,7 +1206,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
     });
     return () => unsubscribe();
-  }, [workspaceAttempt, authToken]);
+  }, [workspaceAttempt]);
 
   const hydratePasswordWorkspace = async (
     token: string,
@@ -1410,20 +1463,31 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     }
 
+    if (auth.currentUser) {
+      await signOut(auth).catch(() => {});
+    }
+
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: JSON.stringify({ username: cleanUser, password: cleanPass, role }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      if (res.status >= 400 && res.status < 500) {
         return {
           ok: false,
           error:
-            data.error ||
+            (data && typeof data.error === 'string' && data.error) ||
             'የተሳሳተ የተጠቃሚ ስም ወይም የይለፍ ቃል። / Invalid username or password.',
         };
+      }
+      if (!res.ok || !data || !data.user || !data.token) {
+        throw new Error('Auth API unavailable');
       }
       const u = data.user as ServerUserDto;
       const mappedUser: SystemUser = {
@@ -1450,7 +1514,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       await hydratePasswordWorkspace(data.token, mappedUser, serverRPs);
       return { ok: true };
     } catch {
-      // Offline network failure ONLY: check cached role_permissions verifiers and defaults
+      // Offline / static host fallback ONLY: check cached role_permissions verifiers and defaults
       const cachedRPs = loadRolePermissionsCache();
       const cachedOps = loadLocalOpsCache();
       const seed = createSeedDatabase();
@@ -1463,20 +1527,35 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       let offlineUser: SystemUser | null = null;
       let disabledMatch = false;
 
+      const defaultPriority: UserRole[] = [
+        'owner',
+        'manager',
+        'cashier',
+        'storekeeper',
+        'barman',
+        'kitchen',
+        'finance',
+        'audit',
+        'itadmin',
+        'waiter',
+      ];
+
       if (cleanLower === 'hotel') {
         for (const rp of cachedRPs) {
           if (rp.passwordHash && (await verifyPasswordSaltedSha256(cleanPass, rp.passwordHash))) {
             if (!rp.active) {
               disabledMatch = true;
-              break;
+              continue;
             }
-            const candidate = cachedUsers.find((cu) => cu.role === rp.role);
+            const candidate =
+              cachedUsers.find((cu) => cu.role === rp.role && cu.active) ??
+              cachedUsers.find((cu) => cu.role === rp.role);
             if (candidate && !candidate.active) {
               disabledMatch = true;
-              break;
+              continue;
             }
             offlineUser = candidate ?? {
-              id: `usr-${rp.role}`,
+              id: `usr-${rp.role === 'storekeeper' ? 'store' : rp.role}`,
               username: rp.role,
               name: rp.label,
               amharicName: rp.amharicLabel,
@@ -1489,18 +1568,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         }
         if (!offlineUser && !disabledMatch) {
-          const priority: UserRole[] = [
-            'owner',
-            'manager',
-            'cashier',
-            'storekeeper',
-            'barman',
-            'kitchen',
-            'finance',
-            'audit',
-            'waiter',
-          ];
-          for (const r of priority) {
+          for (const r of defaultPriority) {
             if (cleanPass !== DEFAULT_ROLE_PASSWORDS[r]) continue;
             const rp = cachedRPs.find((item) => item.role === r);
             if (rp?.passwordCustomized) continue;
@@ -1508,13 +1576,15 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               disabledMatch = true;
               break;
             }
-            const candidate = cachedUsers.find((cu) => cu.role === r);
+            const candidate =
+              cachedUsers.find((cu) => cu.role === r && cu.active) ??
+              cachedUsers.find((cu) => cu.role === r);
             if (candidate && !candidate.active) {
               disabledMatch = true;
               break;
             }
             offlineUser = candidate ?? {
-              id: `usr-${r}`,
+              id: `usr-${r === 'storekeeper' ? 'store' : r}`,
               username: r,
               name: rp?.label || r,
               amharicName: rp?.amharicLabel || r,
@@ -1524,6 +1594,54 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               active: true,
             };
             break;
+          }
+        }
+      } else {
+        // Offline support for individual usernames/emails/role aliases
+        const aliasToRole: Record<string, UserRole> = {
+          owner: 'owner',
+          manager: 'manager',
+          cashier: 'cashier',
+          storekeeper: 'storekeeper',
+          store: 'storekeeper',
+          barman: 'barman',
+          bar: 'barman',
+          kitchen: 'kitchen',
+          finance: 'finance',
+          audit: 'audit',
+          admin: 'audit',
+          itadmin: 'itadmin',
+          waiter: 'waiter',
+        };
+        const matchedUserRecord = cachedUsers.find(
+          (cu) =>
+            (cu.username ?? '').trim().toLowerCase() === cleanLower ||
+            cu.email.trim().toLowerCase() === cleanLower
+        );
+        const mappedRole = matchedUserRecord?.role ?? aliasToRole[cleanLower];
+        if (mappedRole) {
+          const rp = cachedRPs.find((item) => item.role === mappedRole);
+          const customOk = Boolean(
+            rp?.passwordHash && (await verifyPasswordSaltedSha256(cleanPass, rp.passwordHash))
+          );
+          const defaultOk = !rp?.passwordCustomized && cleanPass === DEFAULT_ROLE_PASSWORDS[mappedRole];
+          if (customOk || defaultOk) {
+            if (rp && !rp.active) {
+              disabledMatch = true;
+            } else if (matchedUserRecord && !matchedUserRecord.active) {
+              disabledMatch = true;
+            } else {
+              offlineUser = matchedUserRecord ?? {
+                id: `usr-${mappedRole === 'storekeeper' ? 'store' : mappedRole}`,
+                username: mappedRole,
+                name: rp?.label || mappedRole,
+                amharicName: rp?.amharicLabel || mappedRole,
+                email: `${mappedRole}@sidamarediethotel.et`,
+                phone: '',
+                role: mappedRole,
+                active: true,
+              };
+            }
           }
         }
       }
@@ -1560,7 +1678,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const res = await fetch('/api/auth/change-password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: JSON.stringify({ currentPassword, newPassword }),
       });
       const data = await res.json();
@@ -1578,11 +1701,27 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const code = error && typeof error === 'object' && 'code' in error
         ? String(error.code)
         : '';
+      const currentHost =
+        typeof window !== 'undefined' && window.location.hostname
+          ? window.location.hostname
+          : 'this domain';
       const messages: Record<string, string> = {
-        'auth/popup-closed-by-user': 'Google sign-in was cancelled.',
-        'auth/popup-blocked': 'Allow pop-ups for this site, then try Google sign-in again.',
-        'auth/operation-not-allowed': 'Google sign-in is not enabled for this Firebase project.',
-        'auth/unauthorized-domain': 'This domain is not authorized for Google sign-in in Firebase.',
+        'auth/popup-closed-by-user':
+          prefs.language === 'am'
+            ? 'የGoogle መግቢያ ተቋርጧል። እባክዎ እንደገና ይሞክሩ ወይም ከላይ በUsername እና Password ይግቡ።'
+            : 'Google sign-in was cancelled.',
+        'auth/popup-blocked':
+          prefs.language === 'am'
+            ? 'እባክዎ ለዚህ ድረ-ገጽ Pop-up ይፍቀዱ ወይም ከላይ በUsername እና Password ይግቡ።'
+            : 'Allow pop-ups for this site, then try Google sign-in again.',
+        'auth/operation-not-allowed':
+          prefs.language === 'am'
+            ? 'Google Sign-In በFirebase ውስጥ አልተከፈተም። ከላይ በUsername እና Password ይግቡ።'
+            : 'Google sign-in is not enabled in Firebase Authentication.',
+        'auth/unauthorized-domain':
+          prefs.language === 'am'
+            ? `ይህ ዶሜይን (${currentHost}) በFirebase Authorized domains ውስጥ አልተጨመረም። በFirebase Console ውስጥ ይጨምሩት ወይም ከላይ በUsername (Hotel) እና Password ወዲያውኑ ይግቡ።`
+            : `Domain "${currentHost}" is not in Firebase Authorized domains. Add it in Firebase Console -> Authentication -> Settings -> Authorized domains, or sign in right above with Username (Hotel) & Password.`,
       };
       return {
         ok: false,
@@ -1595,7 +1734,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const res = await fetch('/api/auth/setup-admin', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -2514,18 +2657,35 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     if (serverUser && !firebaseUser) {
       const matched = db.users.find((u) => u.id === serverUser.id);
-      return matched ? { ...matched, role: serverUser.role } : serverUser;
+      return matched
+        ? {
+            ...matched,
+            role: serverUser.role,
+            customModules: serverUser.customModules ?? matched.customModules,
+            customPermissions: serverUser.customPermissions ?? matched.customPermissions,
+          }
+        : serverUser;
     }
-    if (!isAdminAccount && firebaseUser) {
+    if (firebaseUser) {
       const emailLower = normalizeEmail(firebaseUser.email ?? '');
-      const matchedByEmail = db.users.find((u) => normalizeEmail(u.email) === emailLower);
-      if (matchedByEmail) return { ...matchedByEmail, role: authRole };
+      const resolvedRole: UserRole = isBootstrappedAdminEmail(firebaseUser.email) ? 'owner' : authRole;
+      const matchedByEmail =
+        db.users.find((u) => normalizeEmail(u.email) === emailLower) ??
+        (isBootstrappedAdminEmail(firebaseUser.email)
+          ? db.users.find((u) => u.role === 'owner')
+          : undefined);
+      if (matchedByEmail) {
+        return {
+          ...matchedByEmail,
+          role: resolvedRole,
+        };
+      }
       return {
         id: firebaseUser.uid,
-        name: firebaseUser.displayName || firebaseUser.email || 'Hotel Staff',
-        amharicName: firebaseUser.displayName || 'የሆቴል ሰራተኛ',
+        name: firebaseUser.displayName || firebaseUser.email || 'Hotel User',
+        amharicName: firebaseUser.displayName || (resolvedRole === 'owner' ? 'ባለቤት' : 'የሆቴል ሰራተኛ'),
         email: firebaseUser.email || '',
-        role: authRole,
+        role: resolvedRole,
         phone: '',
         active: true,
       };
@@ -2534,7 +2694,6 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [
     db.users,
     prefs.activeUserId,
-    isAdminAccount,
     firebaseUser,
     serverUser,
     authRole,
@@ -2558,11 +2717,46 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [activeUser.role, permissions.modules, activeModule]);
 
+  // Enforce live deactivation if an active user's account or role is disabled mid-session
+  useEffect(() => {
+    if (!isAuthenticated || !workspaceReady) return;
+    if (activeUser.role === 'owner' || isBootstrappedAdminEmail(firebaseUser?.email)) return;
+    const roleCfg = db.rolePermissions?.find((r) => r.role === activeUser.role);
+    if (!activeUser.active || (roleCfg && roleCfg.active === false)) {
+      setAuthToken(null);
+      setServerUser(null);
+      setOpsHydrated(false);
+      setTerminalSessionUserId(null);
+      setWorkspaceReady(false);
+      setAuthError(
+        'ይህ ክፍል/ተጠቃሚ ታግዷል። / Access for this role or account is currently disabled.'
+      );
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      }).catch(() => {});
+    }
+  }, [
+    isAuthenticated,
+    workspaceReady,
+    activeUser.active,
+    activeUser.role,
+    db.rolePermissions,
+    firebaseUser,
+  ]);
+
   const signOutUser = async () => {
     setAuthToken(null);
     setServerUser(null);
+    setAuthError(null);
     setOpsHydrated(false);
     setTerminalSessionUserId(null);
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    }).catch(() => {});
     if (firebaseUser) {
       await signOut(auth);
     } else {
@@ -7483,6 +7677,29 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Users & Admin
   // =========================================================================
 
+  const getAdminApiHeaders = async (): Promise<Record<string, string> | null> => {
+    if (authToken && !authToken.startsWith('offline-')) {
+      return {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+    }
+    if (firebaseUser) {
+      try {
+        const idToken = await firebaseUser.getIdToken();
+        return {
+          'Content-Type': 'application/json',
+          Authorization: `Firebase ${idToken}`,
+          'X-Requested-With': 'XMLHttpRequest',
+        };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
   const addSystemUser: HotelContextValue['addSystemUser'] = async (user) => {
     if (!isAuthenticated) return { ok: false, error: 'Not authenticated.' };
     const newId = sanitizeId(`usr-${Date.now()}`);
@@ -7491,44 +7708,58 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .toLowerCase()
       .slice(0, 60);
 
-    if (authToken && !authToken.startsWith('offline-')) {
+    const apiHeaders = await getAdminApiHeaders();
+    if (apiHeaders) {
       try {
         const res = await fetch('/api/auth/users', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
+          credentials: 'include',
+          headers: apiHeaders,
           body: JSON.stringify({
             id: newId,
             username: cleanUsername,
             password: user.password || user.pinCode || '1234',
+            ...(user.pinCode ? { pinCode: user.pinCode } : {}),
             name: user.name,
             amharicName: user.amharicName,
             email: user.email,
             phone: user.phone,
             role: user.role,
             active: user.active,
+            ...(Array.isArray(user.customModules) && user.customModules.length > 0
+              ? { customModules: user.customModules }
+              : {}),
+            ...(user.customPermissions ? { customPermissions: user.customPermissions } : {}),
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          return { ok: false, error: data.error || 'Failed to create login credentials.' };
+          if (authToken && !authToken.startsWith('offline-')) {
+            return { ok: false, error: data.error || 'Failed to create login credentials.' };
+          }
+          console.warn('Server credential sync deferred in Google session:', data.error || res.status);
         }
       } catch {
-        return { ok: false, error: 'Server error while creating user.' };
+        if (authToken && !authToken.startsWith('offline-')) {
+          return { ok: false, error: 'Server error while creating user.' };
+        }
       }
     }
 
+    const cleanEmail = normalizeEmail(user.email) || `${cleanUsername || newId}@sidamarediethotel.et`;
     const newUser: SystemUser = {
       id: newId,
       username: cleanUsername,
       name: user.name,
       amharicName: user.amharicName,
-      email: normalizeEmail(user.email),
+      email: cleanEmail,
       role: user.role,
       phone: user.phone,
       pinCode: user.pinCode,
+      ...(Array.isArray(user.customModules) && user.customModules.length > 0
+        ? { customModules: user.customModules }
+        : {}),
+      ...(user.customPermissions ? { customPermissions: user.customPermissions } : {}),
       active: user.active,
     };
 
@@ -7588,36 +7819,69 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Only the Owner can assign Owner or System Admin roles.' };
     }
 
-    if (authToken && !authToken.startsWith('offline-')) {
+    const hasCustomModulesUpdate = updates.customModules !== undefined;
+    const normalizedCustomModules = hasCustomModulesUpdate
+      ? (updates.customModules ?? []).length > 0
+        ? [...(updates.customModules ?? [])]
+        : undefined
+      : target.customModules;
+
+    const cleanEmailUpdate =
+      updates.email !== undefined
+        ? normalizeEmail(updates.email) || target.email || 'staff@sidamarediethotel.et'
+        : target.email;
+
+    const apiHeaders = await getAdminApiHeaders();
+    if (apiHeaders) {
       try {
         const res = await fetch(`/api/auth/users/${encodeURIComponent(id)}`, {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
+          credentials: 'include',
+          headers: apiHeaders,
           body: JSON.stringify({
             username: updates.username ?? target.username,
             name: updates.name,
             amharicName: updates.amharicName,
-            email: updates.email,
+            email: cleanEmailUpdate,
             phone: updates.phone,
             role: updates.role,
             active: updates.active,
             ...(updates.pinCode !== undefined ? { pinCode: updates.pinCode } : {}),
-            ...(updates.customModules !== undefined ? { customModules: updates.customModules } : {}),
+            ...(hasCustomModulesUpdate ? { customModules: updates.customModules ?? [] } : {}),
             ...(updates.customPermissions !== undefined
               ? { customPermissions: updates.customPermissions }
               : {}),
             ...(updates.password ? { password: updates.password } : {}),
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          return { ok: false, error: data.error || 'Failed to update user.' };
+          if (res.status === 404 && firebaseUser && updates.password) {
+            await fetch('/api/auth/users', {
+              method: 'POST',
+              credentials: 'include',
+              headers: apiHeaders,
+              body: JSON.stringify({
+                id,
+                username: updates.username ?? target.username ?? id,
+                password: updates.password,
+                name: updates.name ?? target.name,
+                amharicName: updates.amharicName ?? target.amharicName,
+                email: cleanEmailUpdate,
+                phone: updates.phone ?? target.phone,
+                role: updates.role ?? target.role,
+                active: updates.active ?? target.active,
+                ...(updates.pinCode !== undefined ? { pinCode: updates.pinCode } : {}),
+              }),
+            }).catch(() => {});
+          } else if (authToken && !authToken.startsWith('offline-')) {
+            return { ok: false, error: data.error || 'Failed to update user.' };
+          }
         }
       } catch {
-        return { ok: false, error: 'Server error while updating user.' };
+        if (authToken && !authToken.startsWith('offline-')) {
+          return { ok: false, error: 'Server error while updating user.' };
+        }
       }
     }
 
@@ -7626,13 +7890,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       username: updates.username !== undefined ? updates.username : target.username,
       name: updates.name !== undefined ? updates.name : target.name,
       amharicName: updates.amharicName !== undefined ? updates.amharicName : target.amharicName,
-      email: updates.email !== undefined ? normalizeEmail(updates.email) : target.email,
+      email: cleanEmailUpdate,
       phone: updates.phone !== undefined ? updates.phone : target.phone,
       role: updates.role !== undefined ? updates.role : target.role,
       pinCode: updates.pinCode !== undefined ? updates.pinCode : target.pinCode,
       active: updates.active !== undefined ? updates.active : target.active,
-      customModules:
-        updates.customModules !== undefined ? updates.customModules : target.customModules,
+      customModules: normalizedCustomModules,
       customPermissions:
         updates.customPermissions !== undefined
           ? updates.customPermissions
@@ -7669,8 +7932,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (updates.role !== undefined) firestoreUpdates.role = updatedUser.role;
       if (updates.pinCode !== undefined) firestoreUpdates.pinCode = updatedUser.pinCode;
       if (updates.active !== undefined) firestoreUpdates.active = updatedUser.active;
-      if (updates.customModules !== undefined)
-        firestoreUpdates.customModules = updatedUser.customModules;
+      if (hasCustomModulesUpdate)
+        firestoreUpdates.customModules = normalizedCustomModules ?? [];
       if (updates.customPermissions !== undefined)
         firestoreUpdates.customPermissions = updatedUser.customPermissions;
 
@@ -7710,18 +7973,24 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Cannot delete the Owner or active session user.' };
     }
 
-    if (authToken && !authToken.startsWith('offline-')) {
+    const apiHeaders = await getAdminApiHeaders();
+    if (apiHeaders) {
       try {
         const res = await fetch(`/api/auth/users/${encodeURIComponent(id)}`, {
           method: 'DELETE',
-          headers: { Authorization: `Bearer ${authToken}` },
+          credentials: 'include',
+          headers: apiHeaders,
         });
         if (!res.ok && res.status !== 404) {
           const data = await res.json().catch(() => ({}));
-          return { ok: false, error: data.error || 'Failed to delete user.' };
+          if (authToken && !authToken.startsWith('offline-')) {
+            return { ok: false, error: data.error || 'Failed to delete user.' };
+          }
         }
       } catch {
-        return { ok: false, error: 'Server error while deleting user.' };
+        if (authToken && !authToken.startsWith('offline-')) {
+          return { ok: false, error: 'Server error while deleting user.' };
+        }
       }
     }
 
@@ -7745,6 +8014,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             (b) => b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
           ],
           `system_users/${id}`
+        ).then(() =>
+          isValidEmailFormat(target.email) ? removeUserGrantFromFirestore(target.email) : undefined
         )
       );
     }
@@ -7762,6 +8033,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     modules,
     capabilities,
     newPassword,
+    roleUsername,
+    resetToDefault,
   }) => {
     if (!isAuthenticated) return { ok: false, error: 'Not authenticated.' };
     if (!permissions.canManageUsers && !isAdminAccount) {
@@ -7773,7 +8046,16 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             : 'Only Owner, Manager, or Administration can update role rights and passwords.',
       };
     }
-    if (role === 'owner' && !active) {
+    if (activeUser.role !== 'owner' && (role === 'owner' || role === 'itadmin')) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'የባለቤት እና የሲስተም አድሚን መግቢያን መቀየር የሚችለው ባለቤቱ ብቻ ነው።'
+            : 'Only Owner can modify Owner or System Admin login credentials.',
+      };
+    }
+    if (role === 'owner' && !active && !resetToDefault) {
       return {
         ok: false,
         error:
@@ -7783,7 +8065,58 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     }
 
-    const trimmedPwd = typeof newPassword === 'string' ? newPassword.trim() : '';
+    const cleanRoleUsername =
+      typeof roleUsername === 'string' && roleUsername.trim().length > 0
+        ? roleUsername
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9_.-]/g, '')
+            .slice(0, 60)
+        : undefined;
+
+    if (!resetToDefault && typeof roleUsername === 'string' && roleUsername.trim().length > 0) {
+      if (!cleanRoleUsername || cleanRoleUsername.length < 2) {
+        return {
+          ok: false,
+          error:
+            prefs.language === 'am'
+              ? 'የተጠቃሚ ስም (Username) ቢያንስ 2 ፊደል ወይም ቁጥር መሆን አለበት።'
+              : 'Role username must be at least 2 letters or numbers.',
+        };
+      }
+      if (
+        db.users.some(
+          (u) => u.role !== role && (u.username ?? '').trim().toLowerCase() === cleanRoleUsername
+        )
+      ) {
+        return {
+          ok: false,
+          error:
+            prefs.language === 'am'
+              ? `ይህ Username ("${cleanRoleUsername}") ለሌላ ሚና ተይዟል።`
+              : `Username "${cleanRoleUsername}" is already assigned to another role.`,
+        };
+      }
+    }
+
+    if (resetToDefault) {
+      const defUsername = DEFAULT_ROLE_USERNAMES[role];
+      if (
+        db.users.some(
+          (u) => u.role !== role && (u.username ?? '').trim().toLowerCase() === defUsername
+        )
+      ) {
+        return {
+          ok: false,
+          error:
+            prefs.language === 'am'
+              ? `መነሻ Username ("${defUsername}") በሌላ ሚና ተይዟል።`
+              : `Default username "${defUsername}" is currently used by another role.`,
+        };
+      }
+    }
+
+    const trimmedPwd = !resetToDefault && typeof newPassword === 'string' ? newPassword.trim() : '';
     if (trimmedPwd.length > 0 && trimmedPwd.length < 4) {
       return {
         ok: false,
@@ -7794,28 +8127,37 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     }
 
-    if (authToken && !authToken.startsWith('offline-')) {
+    const apiHeaders = await getAdminApiHeaders();
+    let serverReturnedUsername: string | undefined;
+    if (apiHeaders) {
       try {
         const res = await fetch('/api/auth/role-permissions', {
           method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
+          credentials: 'include',
+          headers: apiHeaders,
           body: JSON.stringify({
             role,
-            active,
+            active: resetToDefault ? true : active,
             modules,
             capabilities,
+            ...(cleanRoleUsername && !resetToDefault ? { roleUsername: cleanRoleUsername } : {}),
             ...(trimmedPwd ? { newPassword: trimmedPwd } : {}),
+            ...(resetToDefault ? { resetToDefault: true } : {}),
           }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          return { ok: false, error: data.error || 'Failed to update role rights.' };
+          if (authToken && !authToken.startsWith('offline-')) {
+            return { ok: false, error: data.error || 'Failed to update role rights.' };
+          }
+          console.warn('Server role permission sync deferred in Google session:', data.error || res.status);
+        } else if (typeof data.roleUsername === 'string') {
+          serverReturnedUsername = data.roleUsername;
         }
       } catch {
-        return { ok: false, error: 'Server error while saving role permissions.' };
+        if (authToken && !authToken.startsWith('offline-')) {
+          return { ok: false, error: 'Server error while saving role permissions.' };
+        }
       }
     }
 
@@ -7823,20 +8165,27 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const existingCfg =
       (db.rolePermissions ?? []).find((r) => r.role === role) ??
       existingList.find((r) => r.role === role);
-    const nextVerifier = trimmedPwd
+    const nextVerifier = resetToDefault
+      ? undefined
+      : trimmedPwd
       ? await hashPasswordSaltedSha256(trimmedPwd)
       : existingCfg?.passwordHash;
+    const nextCustomized = resetToDefault
+      ? false
+      : trimmedPwd
+      ? true
+      : Boolean(existingCfg?.passwordCustomized);
 
     const updatedCfg: RolePermissionConfig = {
       id: role,
       role,
-      label: existingCfg?.label ?? role,
-      amharicLabel: existingCfg?.amharicLabel ?? role,
-      active,
-      modules: modules.length > 0 ? [...modules] : existingCfg?.modules ?? [],
+      label: existingCfg?.label ?? ROLE_DISPLAY_META[role].label,
+      amharicLabel: existingCfg?.amharicLabel ?? ROLE_DISPLAY_META[role].amharicLabel,
+      active: resetToDefault ? true : active,
+      modules: modules.length > 0 ? [...modules] : existingCfg?.modules ?? ROLE_DISPLAY_META[role].defaultModules,
       capabilities: { ...capabilities },
       passwordHash: nextVerifier,
-      passwordCustomized: trimmedPwd ? true : Boolean(existingCfg?.passwordCustomized),
+      passwordCustomized: nextCustomized,
       updatedAt: new Date().toISOString(),
       updatedBy: activeUser.name,
     };
@@ -7844,36 +8193,99 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const nextCachedList = mergeRolePermissionLists(existingList, [updatedCfg]);
     saveRolePermissionsCache(nextCachedList);
 
+    const primaryExistingUser = db.users.find((u) => u.role === role);
+    const targetUsername = resetToDefault
+      ? DEFAULT_ROLE_USERNAMES[role]
+      : serverReturnedUsername ??
+        cleanRoleUsername ??
+        primaryExistingUser?.username ??
+        DEFAULT_ROLE_USERNAMES[role];
+
+    let updatedRoleUser: SystemUser | null = null;
+    let nextUsersList: SystemUser[] = db.users;
+    if (resetToDefault || cleanRoleUsername || !primaryExistingUser) {
+      if (primaryExistingUser) {
+        let updatedFirst = false;
+        nextUsersList = db.users.map((u) => {
+          if (u.role === role && !updatedFirst) {
+            updatedFirst = true;
+            updatedRoleUser = {
+              ...u,
+              username: targetUsername,
+              ...(resetToDefault ? { active: true } : {}),
+            };
+            return updatedRoleUser;
+          }
+          return u;
+        });
+      } else {
+        const meta = ROLE_DISPLAY_META[role];
+        updatedRoleUser = {
+          id: `usr-${role === 'storekeeper' ? 'store' : role}`,
+          username: targetUsername,
+          name: meta.label,
+          amharicName: meta.amharicLabel,
+          email:
+            role === 'owner'
+              ? 'misganalead28@gmail.com'
+              : `${targetUsername}@sidamarediethotel.et`,
+          phone: '+251 916 821 004',
+          role,
+          active: true,
+        };
+        nextUsersList = [...db.users, updatedRoleUser];
+      }
+    }
+
     const sanitizedList = nextCachedList.map(({ passwordHash: _ph, ...rest }) => rest);
     const log = createAuditLog(
       'System',
       'UPDATE',
-      `Updated role rights for ${updatedCfg.label}: Active=${active}, Modules=[${updatedCfg.modules.join(', ')}]${trimmedPwd ? ' (Password updated)' : ''}`
+      resetToDefault
+        ? `Reset ${updatedCfg.label} role username (@${targetUsername}) & password to default`
+        : `Updated role rights for ${updatedCfg.label} (@${targetUsername}): Active=${updatedCfg.active}, Modules=[${updatedCfg.modules.join(', ')}]${trimmedPwd ? ' (Password updated)' : ''}`
     );
 
     setDb((prev) => ({
       ...prev,
+      users: nextUsersList,
       rolePermissions: sanitizedList,
       auditLogs: [log, ...prev.auditLogs],
     }));
 
-    if (firebaseUser && workspaceOwnerUid) {
-      persistFirestore(
-        [
-          (b) =>
-            b.set(
-              doc(firestoreDb, 'role_permissions', sanitizeId(role)),
-              toRolePermissionPayload(updatedCfg, workspaceOwnerUid, true),
-              { merge: true }
-            ),
-          (b) =>
-            b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
-        ],
-        `role_permissions/${role}`
-      );
+    if (serverUser && updatedRoleUser && serverUser.id === updatedRoleUser.id) {
+      setServerUser(updatedRoleUser);
     }
 
-    return { ok: true };
+    if (firebaseUser && workspaceOwnerUid) {
+      const firestoreOps: Parameters<typeof fsWriteBundle>[0] = [
+        (b) =>
+          b.set(
+            doc(firestoreDb, 'role_permissions', sanitizeId(role)),
+            toRolePermissionPayload(updatedCfg, workspaceOwnerUid, true),
+            { merge: true }
+          ),
+        (b) =>
+          b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
+      ];
+      if (updatedRoleUser) {
+        const syncedUser = updatedRoleUser;
+        firestoreOps.push((b) =>
+          b.set(
+            doc(firestoreDb, 'system_users', sanitizeId(syncedUser.id)),
+            toSystemUserPayload(syncedUser, workspaceOwnerUid, !primaryExistingUser),
+            { merge: true }
+          )
+        );
+      }
+      persistFirestore(firestoreOps, `role_permissions/${role}`);
+    }
+
+    return {
+      ok: true,
+      username: targetUsername,
+      ...(resetToDefault ? { resetPasswordHint: DEFAULT_ROLE_PASSWORDS[role] } : {}),
+    };
   };
 
   const restoreBackup: HotelContextValue['restoreBackup'] = (backup) => {

@@ -15,6 +15,7 @@ import {
   QrCode,
   ReceiptText,
   Repeat,
+  RotateCcw,
   Scale,
   Search,
   ShieldCheck,
@@ -46,6 +47,8 @@ import {
 } from '../../utils/exportUtils';
 import { TestWipeScope } from '../../utils/firestoreSync';
 import {
+  DEFAULT_ROLE_PASSWORDS,
+  DEFAULT_ROLE_USERNAMES,
   ROLE_DISPLAY_META,
   ROLE_PERMISSION_DEFAULTS,
   resolveActiveWaiters,
@@ -174,8 +177,14 @@ export const AuditModule: React.FC = () => {
   const [userFormError, setUserFormError] = useState<string | null>(null);
 
   // Role Rights & Passwords Matrix state
+  const getCurrentRoleUsername = (role: UserRole): string =>
+    db.users.find((u) => u.role === role)?.username?.trim() || DEFAULT_ROLE_USERNAMES[role];
+
   const [matrixRole, setMatrixRole] = useState<UserRole>('cashier');
   const [matrixActive, setMatrixActive] = useState(true);
+  const [matrixRoleUsername, setMatrixRoleUsername] = useState(() =>
+    getCurrentRoleUsername('cashier')
+  );
   const [matrixModules, setMatrixModules] = useState<AppModule[]>(
     ROLE_DISPLAY_META.cashier.defaultModules
   );
@@ -210,6 +219,7 @@ export const AuditModule: React.FC = () => {
     setMatrixRole(role);
     const existing = db.rolePermissions?.find((r) => r.role === role);
     setMatrixActive(existing ? existing.active : true);
+    setMatrixRoleUsername(getCurrentRoleUsername(role));
     setMatrixModules(
       existing?.modules?.length ? [...existing.modules] : [...ROLE_DISPLAY_META[role].defaultModules]
     );
@@ -222,6 +232,10 @@ export const AuditModule: React.FC = () => {
 
   useEffect(() => {
     const existing = db.rolePermissions?.find((r) => r.role === matrixRole);
+    setMatrixRoleUsername(
+      db.users.find((u) => u.role === matrixRole)?.username?.trim() ||
+        DEFAULT_ROLE_USERNAMES[matrixRole]
+    );
     if (existing) {
       setMatrixActive(existing.active);
       setMatrixModules(
@@ -232,7 +246,7 @@ export const AuditModule: React.FC = () => {
         ...(existing.capabilities ?? {}),
       });
     }
-  }, [db.rolePermissions, matrixRole]);
+  }, [db.rolePermissions, db.users, matrixRole]);
 
   const threeWaySummary = useMemo(
     () =>
@@ -563,7 +577,7 @@ export const AuditModule: React.FC = () => {
     setUPhone('');
     setURole('cashier');
     setUPin(String(1001 + db.users.length));
-    setUActive(false);
+    setUActive(true);
     setUCustomModules([]);
     setUserFormError(null);
     setShowUserModal(true);
@@ -621,7 +635,7 @@ export const AuditModule: React.FC = () => {
           email: emailVal,
           phone: uPhone.trim() || '+251 916 000 000',
           role: uRole,
-          customModules: uCustomModules.length > 0 ? uCustomModules : undefined,
+          customModules: uCustomModules,
           ...(cleanPin ? { pinCode: cleanPin } : {}),
           active: uActive,
         })
@@ -2450,6 +2464,22 @@ export const AuditModule: React.FC = () => {
                   </label>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
+                      {language === 'am' ? 'የሚና Username' : 'Role Login Username'}
+                    </label>
+                    <input
+                      type="text"
+                      value={matrixRoleUsername}
+                      onChange={(e) =>
+                        setMatrixRoleUsername(
+                          e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, '')
+                        )
+                      }
+                      placeholder={DEFAULT_ROLE_USERNAMES[matrixRole]}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
                       {language === 'am' ? 'አዲስ የሚና ይለፍ ቃል (አማራጭ)' : 'New Role Password (Optional)'}
                     </label>
                     <input
@@ -2547,7 +2577,45 @@ export const AuditModule: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busyKey !== null}
+                  onClick={() =>
+                    void runAsyncLocked(`audit-reset-role-${matrixRole}`, async () => {
+                      const res = await saveRolePermissionConfig({
+                        role: matrixRole,
+                        active: true,
+                        modules: ROLE_DISPLAY_META[matrixRole].defaultModules,
+                        capabilities: ROLE_PERMISSION_DEFAULTS[matrixRole],
+                        resetToDefault: true,
+                      });
+                      if (res.ok) {
+                        setMatrixNewPassword('');
+                        setMatrixActive(true);
+                        setMatrixRoleUsername(res.username ?? DEFAULT_ROLE_USERNAMES[matrixRole]);
+                        setMatrixModules([...ROLE_DISPLAY_META[matrixRole].defaultModules]);
+                        setMatrixCaps({ ...ROLE_PERMISSION_DEFAULTS[matrixRole] });
+                        setStatusMessage({
+                          ok: true,
+                          text:
+                            language === 'am'
+                              ? `${ROLE_DISPLAY_META[matrixRole].amharicLabel} ወደ መነሻ Reset ተደርጓል -> Username: ${res.username ?? DEFAULT_ROLE_USERNAMES[matrixRole]} · Password: ${res.resetPasswordHint ?? DEFAULT_ROLE_PASSWORDS[matrixRole]}`
+                              : `Reset ${ROLE_DISPLAY_META[matrixRole].label} -> Username: ${res.username ?? DEFAULT_ROLE_USERNAMES[matrixRole]} · Password: ${res.resetPasswordHint ?? DEFAULT_ROLE_PASSWORDS[matrixRole]}`,
+                        });
+                      } else {
+                        setStatusMessage({
+                          ok: false,
+                          text: res.error ?? 'Failed to reset role rights.',
+                        });
+                      }
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-900 font-bold rounded-lg cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{language === 'am' ? 'ወደ መነሻ Reset አድርግ' : 'Reset Username & Password'}</span>
+                </button>
                 <button
                   type="button"
                   disabled={busyKey !== null || matrixModules.length === 0}
@@ -2568,6 +2636,9 @@ export const AuditModule: React.FC = () => {
                         active: matrixActive,
                         modules: matrixModules,
                         capabilities: matrixCaps,
+                        ...(matrixRoleUsername.trim()
+                          ? { roleUsername: matrixRoleUsername.trim() }
+                          : {}),
                         ...(matrixNewPassword.trim()
                           ? { newPassword: matrixNewPassword.trim() }
                           : {}),
@@ -2578,8 +2649,8 @@ export const AuditModule: React.FC = () => {
                               ok: true,
                               text:
                                 language === 'am'
-                                  ? `የ${ROLE_DISPLAY_META[matrixRole].amharicLabel} መብቶች እና ይለፍ ቃል ተቀምጠዋል።`
-                                  : `Saved rights & password for ${ROLE_DISPLAY_META[matrixRole].label}.`,
+                                  ? `የ${ROLE_DISPLAY_META[matrixRole].amharicLabel} መብቶች እና መግቢያ (@${res.username ?? matrixRoleUsername}) ተቀምጠዋል።`
+                                  : `Saved rights & login (@${res.username ?? matrixRoleUsername}) for ${ROLE_DISPLAY_META[matrixRole].label}.`,
                             }
                           : { ok: false, text: res.error ?? 'Failed to save role rights.' }
                       );

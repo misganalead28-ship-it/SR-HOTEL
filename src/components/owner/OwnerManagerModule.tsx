@@ -10,9 +10,12 @@ import {
   ClipboardCheck,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FileCheck2,
   KeyRound,
   PackagePlus,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
@@ -38,6 +41,8 @@ import {
 } from '../../utils/ethiopianCalendar';
 import { exportToCSV } from '../../utils/exportUtils';
 import {
+  DEFAULT_ROLE_PASSWORDS,
+  DEFAULT_ROLE_USERNAMES,
   ROLE_DISPLAY_META,
   ROLE_PERMISSION_DEFAULTS,
   hasDuplicatePaymentReference,
@@ -128,6 +133,7 @@ export const OwnerManagerModule: React.FC = () => {
   const [editPin, setEditPin] = useState('');
   const [editRole, setEditRole] = useState<UserRole>('cashier');
   const [editUserName, setEditUserName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
   const [editCustomModules, setEditCustomModules] = useState<AppModule[]>([]);
   const [staffModalFeedback, setStaffModalFeedback] = useState<{ ok: boolean; text: string } | null>(
     null
@@ -146,8 +152,17 @@ export const OwnerManagerModule: React.FC = () => {
   }, [activeTaskId]);
 
   // Role Rights & Passwords Matrix State
+  const getCurrentRoleUsername = (role: UserRole): string =>
+    db.users.find((u) => u.role === role)?.username?.trim() || DEFAULT_ROLE_USERNAMES[role];
+
+  const [quickUsernames, setQuickUsernames] = useState<Partial<Record<UserRole, string>>>({});
+  const [quickPasswords, setQuickPasswords] = useState<Partial<Record<UserRole, string>>>({});
+  const [quickShowPwd, setQuickShowPwd] = useState<Partial<Record<UserRole, boolean>>>({});
   const [matrixRole, setMatrixRole] = useState<UserRole>('cashier');
   const [matrixActive, setMatrixActive] = useState(true);
+  const [matrixRoleUsername, setMatrixRoleUsername] = useState(() =>
+    getCurrentRoleUsername('cashier')
+  );
   const [matrixModules, setMatrixModules] = useState<AppModule[]>(
     ROLE_DISPLAY_META.cashier.defaultModules
   );
@@ -195,6 +210,7 @@ export const OwnerManagerModule: React.FC = () => {
     setMatrixRole(role);
     const existing = db.rolePermissions?.find((r) => r.role === role);
     setMatrixActive(existing ? existing.active : true);
+    setMatrixRoleUsername(getCurrentRoleUsername(role));
     setMatrixModules(
       existing?.modules?.length ? [...existing.modules] : [...ROLE_DISPLAY_META[role].defaultModules]
     );
@@ -207,6 +223,10 @@ export const OwnerManagerModule: React.FC = () => {
 
   useEffect(() => {
     const existing = db.rolePermissions?.find((r) => r.role === matrixRole);
+    const syncedUsername =
+      db.users.find((u) => u.role === matrixRole)?.username?.trim() ||
+      DEFAULT_ROLE_USERNAMES[matrixRole];
+    setMatrixRoleUsername(syncedUsername);
     if (existing) {
       setMatrixActive(existing.active);
       setMatrixModules(
@@ -217,7 +237,7 @@ export const OwnerManagerModule: React.FC = () => {
         ...(existing.capabilities ?? {}),
       });
     }
-  }, [db.rolePermissions, matrixRole]);
+  }, [db.rolePermissions, db.users, matrixRole]);
 
   const selectedItem = useMemo(
     () => db.inventory.find((i) => i.id === selectedItemId) ?? db.inventory[0],
@@ -2887,14 +2907,259 @@ export const OwnerManagerModule: React.FC = () => {
 
             <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
               {staffSubTab === 'rights' && (
-                  <div className="p-4 rounded-xl bg-[#F8FAFC] border border-amber-200 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-100">
+                <div className="space-y-4">
+                  {/* Simple Quick Role Username, Password & 1-Click Reset Table */}
+                  <div className="rounded-xl bg-white border border-amber-200 overflow-hidden">
+                    <div className="px-4 py-3 bg-[#FFFBEB] border-b border-amber-100 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 font-bold text-slate-900">
                         <KeyRound className="w-4 h-4 text-[#D97706]" />
                         <span>
                           {language === 'am'
-                            ? 'የሚና መብቶች እና የይለፍ ቃል ማስተካከያ'
-                            : 'Role Rights & Passwords Matrix (Firestore Synced)'}
+                            ? 'ቀላል የሚና Username እና ፓስወርድ መስጫ / Reset'
+                            : 'Simple Role Username, Password & Reset'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-600">
+                        {language === 'am'
+                          ? 'በሚና Username ወይም በ "Hotel" መግባት ይቻላል · 1-ጠቅታ Reset ወደ መነሻ ይመልሳል'
+                          : 'Staff can sign in with their role Username (or "Hotel") + Password · 1-click Reset restores defaults'}
+                      </span>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600 uppercase">
+                            <th className="py-2.5 px-3">{language === 'am' ? 'ሚና (Role)' : 'Role'}</th>
+                            <th className="py-2.5 px-3">{language === 'am' ? 'ትክክለኛ Username' : 'Role Username'}</th>
+                            <th className="py-2.5 px-3">{language === 'am' ? 'አዲስ ፓስወርድ' : 'Set Password'}</th>
+                            <th className="py-2.5 px-3 text-right">{language === 'am' ? 'እርምጃ' : 'Save / Reset'}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {(Object.keys(ROLE_DISPLAY_META) as UserRole[])
+                            .filter((r) => activeUser.role === 'owner' || (r !== 'owner' && r !== 'itadmin'))
+                            .map((r) => {
+                              const rp = db.rolePermissions?.find((item) => item.role === r);
+                              const liveUsername = getCurrentRoleUsername(r);
+                              const draftUsername = quickUsernames[r] ?? liveUsername;
+                              const draftPassword = quickPasswords[r] ?? '';
+                              const showPwd = Boolean(quickShowPwd[r]);
+                              const isCustomPwd = Boolean(rp?.passwordCustomized);
+                              return (
+                                <tr key={r} className="hover:bg-amber-50/30">
+                                  <td className="py-2.5 px-3 align-middle">
+                                    <div className="font-bold text-slate-900">
+                                      {language === 'am'
+                                        ? `${ROLE_DISPLAY_META[r].amharicLabel}`
+                                        : ROLE_DISPLAY_META[r].label}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                                      <span>
+                                        {language === 'am'
+                                          ? ROLE_DISPLAY_META[r].label
+                                          : ROLE_DISPLAY_META[r].amharicLabel}
+                                      </span>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                                          isCustomPwd
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                                        }`}
+                                      >
+                                        {isCustomPwd
+                                          ? language === 'am'
+                                            ? 'የተቀየረ'
+                                            : 'Custom'
+                                          : language === 'am'
+                                          ? `መነሻ: ${DEFAULT_ROLE_PASSWORDS[r]}`
+                                          : `Default: ${DEFAULT_ROLE_PASSWORDS[r]}`}
+                                      </span>
+                                      {rp && !rp.active && (
+                                        <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold">
+                                          {language === 'am' ? 'ታግዷል' : 'Disabled'}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-3 align-middle">
+                                    <input
+                                      type="text"
+                                      value={draftUsername}
+                                      onChange={(e) =>
+                                        setQuickUsernames((prev) => ({
+                                          ...prev,
+                                          [r]: e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, ''),
+                                        }))
+                                      }
+                                      placeholder={DEFAULT_ROLE_USERNAMES[r]}
+                                      className="w-36 px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                    />
+                                  </td>
+                                  <td className="py-2.5 px-3 align-middle">
+                                    <div className="relative w-44">
+                                      <input
+                                        type={showPwd ? 'text' : 'password'}
+                                        value={draftPassword}
+                                        onChange={(e) =>
+                                          setQuickPasswords((prev) => ({
+                                            ...prev,
+                                            [r]: e.target.value,
+                                          }))
+                                        }
+                                        placeholder={
+                                          language === 'am' ? '4+ ቁምፊ (አዲስ)' : 'New password (4+)'
+                                        }
+                                        className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setQuickShowPwd((prev) => ({
+                                            ...prev,
+                                            [r]: !prev[r],
+                                          }))
+                                        }
+                                        aria-label={showPwd ? 'Hide password' : 'Show password'}
+                                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                      >
+                                        {showPwd ? (
+                                          <EyeOff className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Eye className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-3 align-middle text-right">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={busyKey !== null}
+                                        onClick={() =>
+                                          void runAsyncLocked(`quick-save-${r}`, async () => {
+                                            const cleanU = draftUsername.trim();
+                                            const cleanP = draftPassword.trim();
+                                            if (cleanU.length < 2) {
+                                              setStaffModalFeedback({
+                                                ok: false,
+                                                text:
+                                                  language === 'am'
+                                                    ? 'Username ቢያንስ 2 ቁምፊ መሆን አለበት።'
+                                                    : 'Username must be at least 2 characters.',
+                                              });
+                                              return;
+                                            }
+                                            if (cleanP.length > 0 && cleanP.length < 4) {
+                                              setStaffModalFeedback({
+                                                ok: false,
+                                                text:
+                                                  language === 'am'
+                                                    ? 'ፓስወርድ ቢያንስ 4 ቁምፊ መሆን አለበት።'
+                                                    : 'Password must be at least 4 characters.',
+                                              });
+                                              return;
+                                            }
+                                            const res = await saveRolePermissionConfig({
+                                              role: r,
+                                              active: rp?.active ?? true,
+                                              modules: rp?.modules?.length
+                                                ? rp.modules
+                                                : ROLE_DISPLAY_META[r].defaultModules,
+                                              capabilities: {
+                                                ...ROLE_PERMISSION_DEFAULTS[r],
+                                                ...(rp?.capabilities ?? {}),
+                                              },
+                                              roleUsername: cleanU,
+                                              ...(cleanP ? { newPassword: cleanP } : {}),
+                                            });
+                                            if (res.ok) {
+                                              setQuickPasswords((prev) => ({ ...prev, [r]: '' }));
+                                              setQuickUsernames((prev) => ({
+                                                ...prev,
+                                                [r]: res.username ?? cleanU,
+                                              }));
+                                              setStaffModalFeedback({
+                                                ok: true,
+                                                text:
+                                                  language === 'am'
+                                                    ? `${ROLE_DISPLAY_META[r].amharicLabel} ተዘምኗል -> Username: ${res.username ?? cleanU}${cleanP ? ' (አዲስ ፓስወርድ ተቀምጧል)' : ''}`
+                                                    : `Saved ${ROLE_DISPLAY_META[r].label} -> Username: ${res.username ?? cleanU}${cleanP ? ' (New password active)' : ''}`,
+                                              });
+                                            } else {
+                                              setStaffModalFeedback({
+                                                ok: false,
+                                                text: res.error ?? 'Failed to save role login.',
+                                              });
+                                            }
+                                          })
+                                        }
+                                        className="px-3 py-1.5 bg-[#4D7C5B] hover:bg-[#3d6349] disabled:opacity-50 text-white font-bold rounded-lg cursor-pointer"
+                                      >
+                                        {language === 'am' ? 'አስቀምጥ' : 'Save'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyKey !== null}
+                                        onClick={() =>
+                                          void runAsyncLocked(`quick-reset-${r}`, async () => {
+                                            const res = await saveRolePermissionConfig({
+                                              role: r,
+                                              active: true,
+                                              modules: rp?.modules?.length
+                                                ? rp.modules
+                                                : ROLE_DISPLAY_META[r].defaultModules,
+                                              capabilities: {
+                                                ...ROLE_PERMISSION_DEFAULTS[r],
+                                                ...(rp?.capabilities ?? {}),
+                                              },
+                                              resetToDefault: true,
+                                            });
+                                            if (res.ok) {
+                                              setQuickPasswords((prev) => ({ ...prev, [r]: '' }));
+                                              setQuickUsernames((prev) => ({
+                                                ...prev,
+                                                [r]: res.username ?? DEFAULT_ROLE_USERNAMES[r],
+                                              }));
+                                              setStaffModalFeedback({
+                                                ok: true,
+                                                text:
+                                                  language === 'am'
+                                                    ? `${ROLE_DISPLAY_META[r].amharicLabel} ወደ መነሻ Reset ተደርጓል -> Username: ${res.username ?? DEFAULT_ROLE_USERNAMES[r]} · Password: ${res.resetPasswordHint ?? DEFAULT_ROLE_PASSWORDS[r]}`
+                                                    : `Reset ${ROLE_DISPLAY_META[r].label} -> Username: ${res.username ?? DEFAULT_ROLE_USERNAMES[r]} · Password: ${res.resetPasswordHint ?? DEFAULT_ROLE_PASSWORDS[r]}`,
+                                              });
+                                            } else {
+                                              setStaffModalFeedback({
+                                                ok: false,
+                                                text: res.error ?? 'Failed to reset role login.',
+                                              });
+                                            }
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-900 font-semibold rounded-lg cursor-pointer"
+                                      >
+                                        <RotateCcw className="w-3 h-3" />
+                                        <span>{language === 'am' ? 'Reset' : 'Reset'}</span>
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Detailed Role Modules & Capabilities Matrix */}
+                  <div className="p-4 rounded-xl bg-[#F8FAFC] border border-amber-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-100">
+                      <div className="flex items-center gap-2 font-bold text-slate-900">
+                        <ShieldCheck className="w-4 h-4 text-[#D97706]" />
+                        <span>
+                          {language === 'am'
+                            ? 'የሚና ሞጁል እና ፈቃድ ማስተካከያ'
+                            : 'Role Modules & Capabilities Matrix (Firestore Synced)'}
                         </span>
                       </div>
                       <select
@@ -2928,6 +3193,22 @@ export const OwnerManagerModule: React.FC = () => {
                             {language === 'am' ? 'ይህ ሚና ንቁ ነው (Active Role)' : 'Role Access Enabled (Active)'}
                           </span>
                         </label>
+                        <div>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            {language === 'am' ? 'የሚና Username' : 'Role Login Username'}
+                          </label>
+                          <input
+                            type="text"
+                            value={matrixRoleUsername}
+                            onChange={(e) =>
+                              setMatrixRoleUsername(
+                                e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, '')
+                              )
+                            }
+                            placeholder={DEFAULT_ROLE_USERNAMES[matrixRole]}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono"
+                          />
+                        </div>
                         <div>
                           <label className="block font-semibold text-slate-700 mb-1">
                             {language === 'am' ? 'አዲስ የሚና ይለፍ ቃል (አማራጭ)' : 'New Role Password (Optional)'}
@@ -3029,7 +3310,47 @@ export const OwnerManagerModule: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() =>
+                          void runAsyncLocked(`reset-role-${matrixRole}`, async () => {
+                            const res = await saveRolePermissionConfig({
+                              role: matrixRole,
+                              active: true,
+                              modules: ROLE_DISPLAY_META[matrixRole].defaultModules,
+                              capabilities: ROLE_PERMISSION_DEFAULTS[matrixRole],
+                              resetToDefault: true,
+                            });
+                            if (res.ok) {
+                              setMatrixNewPassword('');
+                              setMatrixActive(true);
+                              setMatrixRoleUsername(res.username ?? DEFAULT_ROLE_USERNAMES[matrixRole]);
+                              setMatrixModules([...ROLE_DISPLAY_META[matrixRole].defaultModules]);
+                              setMatrixCaps({ ...ROLE_PERMISSION_DEFAULTS[matrixRole] });
+                              setStaffModalFeedback({
+                                ok: true,
+                                text:
+                                  language === 'am'
+                                    ? `${ROLE_DISPLAY_META[matrixRole].amharicLabel} ወደ መነሻ Reset ተደርጓል -> Username: ${res.username ?? DEFAULT_ROLE_USERNAMES[matrixRole]} · Password: ${res.resetPasswordHint ?? DEFAULT_ROLE_PASSWORDS[matrixRole]}`
+                                    : `Reset ${ROLE_DISPLAY_META[matrixRole].label} -> Username: ${res.username ?? DEFAULT_ROLE_USERNAMES[matrixRole]} · Password: ${res.resetPasswordHint ?? DEFAULT_ROLE_PASSWORDS[matrixRole]}`,
+                              });
+                            } else {
+                              setStaffModalFeedback({
+                                ok: false,
+                                text: res.error ?? 'Failed to reset role rights.',
+                              });
+                            }
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-900 font-bold rounded-lg cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>
+                          {language === 'am' ? 'ወደ መነሻ Reset አድርግ' : 'Reset Username & Password'}
+                        </span>
+                      </button>
                       <button
                         type="button"
                         disabled={busyKey !== null || matrixModules.length === 0}
@@ -3050,6 +3371,9 @@ export const OwnerManagerModule: React.FC = () => {
                               active: matrixActive,
                               modules: matrixModules,
                               capabilities: matrixCaps,
+                              ...(matrixRoleUsername.trim()
+                                ? { roleUsername: matrixRoleUsername.trim() }
+                                : {}),
                               ...(matrixNewPassword.trim()
                                 ? { newPassword: matrixNewPassword.trim() }
                                 : {}),
@@ -3060,8 +3384,8 @@ export const OwnerManagerModule: React.FC = () => {
                                     ok: true,
                                     text:
                                       language === 'am'
-                                        ? `የ${ROLE_DISPLAY_META[matrixRole].amharicLabel} መብቶች እና ይለፍ ቃል ተቀምጠዋል።`
-                                        : `Saved rights & password for ${ROLE_DISPLAY_META[matrixRole].label}.`,
+                                        ? `የ${ROLE_DISPLAY_META[matrixRole].amharicLabel} መብቶች እና መግቢያ (@${res.username ?? matrixRoleUsername}) ተቀምጠዋል።`
+                                        : `Saved rights & login (@${res.username ?? matrixRoleUsername}) for ${ROLE_DISPLAY_META[matrixRole].label}.`,
                                   }
                                 : { ok: false, text: res.error ?? 'Failed to save role rights.' }
                             );
@@ -3078,6 +3402,7 @@ export const OwnerManagerModule: React.FC = () => {
                       </button>
                     </div>
                   </div>
+                </div>
               )}
 
               {staffSubTab === 'accounts' && (
@@ -3143,6 +3468,7 @@ export const OwnerManagerModule: React.FC = () => {
                           return;
                         }
 
+                        const trimmedEmail = editEmail.trim().toLowerCase();
                         const res = await runAsyncLocked(`save-user-${editingUserId}`, () =>
                           editingUserId === '__new__'
                             ? addSystemUser({
@@ -3151,7 +3477,9 @@ export const OwnerManagerModule: React.FC = () => {
                                 ...(trimmedPin ? { pinCode: trimmedPin } : {}),
                                 name: trimmedName,
                                 amharicName: trimmedName,
-                                email: `${trimmedUsername}-${editRole}-${Date.now()}@sidamarediethotel.et`,
+                                email:
+                                  trimmedEmail ||
+                                  `${trimmedUsername}-${editRole}-${Date.now()}@sidamarediethotel.et`,
                                 phone: '+251 916 000 000',
                                 role: editRole,
                                 active: true,
@@ -3163,9 +3491,9 @@ export const OwnerManagerModule: React.FC = () => {
                                 username: trimmedUsername,
                                 name: trimmedName,
                                 amharicName: trimmedName,
+                                ...(trimmedEmail ? { email: trimmedEmail } : {}),
                                 role: editRole,
-                                customModules:
-                                  editCustomModules.length > 0 ? editCustomModules : undefined,
+                                customModules: editCustomModules,
                                 ...(trimmedPassword ? { password: trimmedPassword } : {}),
                                 ...(trimmedPin ? { pinCode: trimmedPin } : {}),
                               })
@@ -3188,6 +3516,7 @@ export const OwnerManagerModule: React.FC = () => {
                         setEditingUserId(null);
                         setEditPassword('');
                         setEditPin('');
+                        setEditEmail('');
                         setEditCustomModules([]);
                       }}
                       className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3"
@@ -3279,6 +3608,17 @@ export const OwnerManagerModule: React.FC = () => {
                                 placeholder="PIN (4-6 digits, optional)"
                                 className="px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono"
                               />
+                              <input
+                                type="email"
+                                value={editEmail}
+                                onChange={(e) => setEditEmail(e.target.value)}
+                                placeholder={
+                                  language === 'am'
+                                    ? 'ኢሜይል (አማራጭ)'
+                                    : 'Google Email (optional)'
+                                }
+                                className="px-3 py-2 border border-slate-300 rounded-lg bg-white sm:col-span-2 lg:col-span-5"
+                              />
                               <button
                                 type="submit"
                                 disabled={busyKey !== null}
@@ -3345,6 +3685,7 @@ export const OwnerManagerModule: React.FC = () => {
                         setEditPassword('');
                         setEditPin('');
                         setEditUserName('');
+                        setEditEmail('');
                         setEditRole('cashier');
                         setEditCustomModules([]);
                       }}
@@ -3418,6 +3759,7 @@ export const OwnerManagerModule: React.FC = () => {
                                         setEditPassword('');
                                         setEditPin(u.pinCode || '');
                                         setEditUserName(u.name);
+                                        setEditEmail(u.email || '');
                                         setEditRole(u.role);
                                         setEditCustomModules(u.customModules ? [...u.customModules] : []);
                                       }}
