@@ -654,7 +654,7 @@ export const CashierModule: React.FC = () => {
             ok: false,
             text:
               language === 'am'
-                ? 'ያልተዘጉ ቦኖዎች ወይም ካሪኦቨሮች ስላሉ ቀኑን ለመዝጋት የባለቤት / ሥራ አስኪያጅ / አድሚኒስትሬሽን ማረጋገጫ እና ምክንያት ያስፈልጋል።'
+                ? 'ያልተዘጉ ቦኖዎች ወይም ካሪኦቨሮች ስላሉ ቀኑን ለመዝጋት የባለቤት / ሥራ አስኪያጅ / ኦዲት ማረጋገጫ እና ምክንያት ያስፈልጋል።'
                 : 'Open-Bono Shift Close Gate: settle all waiter floats and confirm carryovers first, or provide an Owner/Manager/Admin override reason.',
           });
           return;
@@ -668,8 +668,8 @@ export const CashierModule: React.FC = () => {
               ok: false,
               text:
                 language === 'am'
-                  ? 'የባለቤት / ሥራ አስኪያጅ / አድሚኒስትሬሽን የተጠቃሚ ስም እና የይለፍ ቃል ያስገቡ።'
-                  : 'Enter Owner, Manager, or Administration username and password to authorize shift close override.',
+                  ? 'የባለቤት / ሥራ አስኪያጅ / ኦዲት የተጠቃሚ ስም እና የይለፍ ቃል ያስገቡ።'
+                  : 'Enter Owner, Manager, or Audit username and password to authorize shift close override.',
             });
             return;
           }
@@ -684,7 +684,7 @@ export const CashierModule: React.FC = () => {
                 check.error ??
                 (language === 'am'
                   ? 'የማረጋገጫ የተጠቃሚ ስም ወይም የይለፍ ቃል ትክክል አይደለም።'
-                  : 'Invalid Owner, Manager, or Administration override credentials.'),
+                  : 'Invalid Owner, Manager, or Audit override credentials.'),
             });
             return;
           }
@@ -1412,8 +1412,8 @@ export const CashierModule: React.FC = () => {
                       </p>
                       <p className="mt-0.5 text-rose-800">
                         {language === 'am'
-                          ? 'መጀመሪያ አስተናጋጆችን ይዝጉ ወይም ካሪኦቨር ያረጋግጡ፤ ካልሆነ የባለቤት / ሥራ አስኪያጅ / አድሚኒስትሬሽን ማረጋገጫ እና ምክንያት ያስገቡ።'
-                          : 'Settle waiters and confirm pending carryovers before handover, or authorize an Owner / Manager / Administration override with a logged reason.'}
+                          ? 'መጀመሪያ አስተናጋጆችን ይዝጉ ወይም ካሪኦቨር ያረጋግጡ፤ ካልሆነ የባለቤት / ሥራ አስኪያጅ / ኦዲት ማረጋገጫ እና ምክንያት ያስገቡ።'
+                          : 'Settle waiters and confirm pending carryovers before handover, or authorize an Owner / Manager / Audit override with a logged reason.'}
                       </p>
                     </div>
                   </div>

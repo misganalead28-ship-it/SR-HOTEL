@@ -301,10 +301,6 @@ export const AuditModule: React.FC = () => {
           label: language === 'am' ? 'ልዩነቶች እና የኦዲት መዝገብ' : 'Exceptions & Audit Trail',
           badge: bonoExceptions.length > 0 ? bonoExceptions.length : undefined,
         },
-        {
-          id: 'admin_tools',
-          label: language === 'am' ? 'ተጠቃሚዎች፣ ይለፍ ቃል እና ባክአፕ' : 'Users, Passwords & Backup',
-        },
       ],
       'three_way'
     );
@@ -317,7 +313,7 @@ export const AuditModule: React.FC = () => {
     setSearchQuery('');
   }, [activeTaskId, permissions.canManageUsers]);
 
-  const currentTask = activeTaskId || 'three_way';
+  const currentTask = activeTaskId === 'admin_tools' ? 'three_way' : activeTaskId || 'three_way';
 
   const selectInspectView = (view: AuditPanelView) => {
     setActiveInspect(view);
@@ -829,7 +825,7 @@ export const AuditModule: React.FC = () => {
   return (
     <div className="space-y-6">
       <PrintHeader
-        reportTitle="Sidama Rediet Hotel — Administration & 3-Way Audit Report"
+        reportTitle="Sidama Rediet Hotel — 3-Way Audit Report"
         reportSubtitle={`Audit Date: ${formatDisplayDate(auditDate, calendarMode, language)} · Total Transactions: ${db.transactions.length}`}
       />
 
@@ -863,12 +859,12 @@ export const AuditModule: React.FC = () => {
               </div>
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  {language === 'am' ? 'የአስተዳደር እና ኦዲት ማጠቃለያ' : 'Administration & Audit Summary'}
+                  {language === 'am' ? 'የኦዲት ማጠቃለያ' : 'Audit Summary'}
                 </h2>
                 <p className="text-xs text-slate-600">
                   {language === 'am'
-                    ? 'ከላይ ከሚገኙት የአስተዳደር ተግባራት አንዱን ይምረጡ ወይም ከታች በቀጥታ ይክፈቱ።'
-                    : 'Select any Administration or Audit task from the Header above or launch directly below.'}
+                    ? 'ከላይ ከሚገኙት የኦዲት ተግባራት አንዱን ይምረጡ ወይም ከታች በቀጥታ ይክፈቱ።'
+                    : 'Select an audit task from the Header above or launch it below.'}
                 </p>
               </div>
             </div>
@@ -918,19 +914,6 @@ export const AuditModule: React.FC = () => {
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTaskId('admin_tools')}
-              className="p-4 rounded-xl border border-slate-200 bg-[#F8FAFC] hover:bg-amber-50 text-left cursor-pointer transition-colors"
-            >
-              <div className="font-bold text-slate-900">
-                {language === 'am' ? 'ተጠቃሚዎች፣ ይለፍ ቃል እና ባክአፕ' : 'Users, Passwords & Backup'}
-              </div>
-              <div className="mt-1 font-mono font-bold text-[#2E5A3D] tabular-nums">
-                {db.users.length} {language === 'am' ? 'ተጠቃሚዎች' : 'accounts'} ·{' '}
-                {totalOperationalRecords} {language === 'am' ? 'መዝገቦች' : 'records'}
-              </div>
-            </button>
           </div>
         </div>
       )}

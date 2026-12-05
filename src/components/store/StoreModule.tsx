@@ -202,7 +202,10 @@ export const StoreModule: React.FC = () => {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const pendingPurchases = useMemo(
-    () => db.storePurchases.filter((p) => p.status === 'Pending Store Receipt'),
+    () =>
+      db.storePurchases.filter(
+        (purchase) => String(purchase.status ?? '').trim().toLowerCase() !== 'received'
+      ),
     [db.storePurchases]
   );
 
@@ -653,52 +656,6 @@ export const StoreModule: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-[#ECFDF5] border border-emerald-200 rounded-xl p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#2E5A3D]">
-                {language === 'am' ? 'የስቶር ስቶክ ዋጋ' : 'Consumable Stock Value'}
-              </div>
-              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-950">
-                {formatETB(storeTotals.remVal)}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
-                {consumableInventory.length} items · {storeTotals.lowStockCount} low
-              </div>
-            </div>
-            <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-900">
-                {language === 'am' ? 'ያልተመለሱ ባዶ ሳጥኖች' : 'Open Empty Crates'}
-              </div>
-              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-[#D97706]">
-                {crateSummary.totalOpenCrates} Crates · {crateSummary.totalOpenBottles} Btl
-              </div>
-              <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
-                Cust {crateSummary.customerOpenCrates} · Dist {crateSummary.distributorOpenCrates}
-              </div>
-            </div>
-            <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {language === 'am' ? 'የቋሚ ንብረቶች ዋጋ' : 'Fixed Assets Value'}
-              </div>
-              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-950">
-                {formatETB(assetSummary.totalValue)}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                {assetSummary.totalUnits} units · {assetSummary.repairCount} repair
-              </div>
-            </div>
-            <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {language === 'am' ? 'የሚጠብቁ ርክክቦች' : 'Pending Handovers'}
-              </div>
-              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-950">
-                {pendingPurchases.length + pendingDeptRequests.length + pendingBottleConfirmations.length}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                {pendingPurchases.length} in · {pendingDeptRequests.length} req · {pendingBottleConfirmations.length} ret
-              </div>
-            </div>
-          </div>
 
           <div className="flex flex-wrap gap-2 pt-1">
             {(
@@ -740,11 +697,6 @@ export const StoreModule: React.FC = () => {
                 }`}
               >
                 <span>{language === 'am' ? 'ከባለቤቱ የገባ እቃ መቀበል' : 'Receive Purchased Stock'}</span>
-                {pendingPurchases.length > 0 && (
-                  <span className="rounded-md px-1.5 py-0.5 font-mono text-[10px] bg-amber-100 text-amber-900">
-                    {pendingPurchases.length}
-                  </span>
-                )}
               </button>
               <button
                 type="button"
@@ -779,9 +731,6 @@ export const StoreModule: React.FC = () => {
                         : 'Receive Purchased Stock'}
                     </h2>
                   </div>
-                  <span className="text-xs font-mono font-bold text-slate-500 tabular-nums">
-                    {pendingPurchases.length}
-                  </span>
                 </div>
 
                 {pendingPurchases.length === 0 ? (

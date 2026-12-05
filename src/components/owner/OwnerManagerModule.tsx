@@ -268,7 +268,10 @@ export const OwnerManagerModule: React.FC = () => {
   );
 
   const pendingPurchasesCount = useMemo(
-    () => db.storePurchases.filter((p) => p.status === 'Pending Store Receipt').length,
+    () =>
+      db.storePurchases.filter(
+        (purchase) => String(purchase.status ?? '').trim().toLowerCase() !== 'received'
+      ).length,
     [db.storePurchases]
   );
 
@@ -819,10 +822,6 @@ export const OwnerManagerModule: React.FC = () => {
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-mono text-slate-600 tabular-nums">
-                {db.storePurchases.length} {language === 'am' ? 'ግዢ' : 'POs'} · {pendingPurchasesCount}{' '}
-                {language === 'am' ? 'በመጠባበቅ' : 'pending'}
-              </span>
               <button
                 type="button"
                 onClick={() =>
@@ -2938,7 +2937,7 @@ export const OwnerManagerModule: React.FC = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {(Object.keys(ROLE_DISPLAY_META) as UserRole[])
-                            .filter((r) => activeUser.role === 'owner' || (r !== 'owner' && r !== 'itadmin'))
+                            .filter((r) => r !== 'itadmin' && (activeUser.role === 'owner' || r !== 'owner'))
                             .map((r) => {
                               const rp = db.rolePermissions?.find((item) => item.role === r);
                               const liveUsername = getCurrentRoleUsername(r);
@@ -3168,7 +3167,7 @@ export const OwnerManagerModule: React.FC = () => {
                         className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-semibold text-xs"
                       >
                         {(Object.keys(ROLE_DISPLAY_META) as UserRole[])
-                          .filter((r) => activeUser.role === 'owner' || (r !== 'owner' && r !== 'itadmin'))
+                          .filter((r) => r !== 'itadmin' && (activeUser.role === 'owner' || r !== 'owner'))
                           .map((r) => (
                             <option key={r} value={r}>
                               {language === 'am'
@@ -3568,9 +3567,6 @@ export const OwnerManagerModule: React.FC = () => {
                               >
                                 {(activeUser.role === 'owner' || editRole === 'owner') && (
                                   <option value="owner">{t.roles.owner}</option>
-                                )}
-                                {(activeUser.role === 'owner' || editRole === 'itadmin') && (
-                                  <option value="itadmin">{t.roles.itadmin}</option>
                                 )}
                                 <option value="manager">{t.roles.manager}</option>
                                 <option value="cashier">{t.roles.cashier}</option>

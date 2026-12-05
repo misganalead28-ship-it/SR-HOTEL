@@ -87,8 +87,8 @@ export const ROLE_DISPLAY_META: Record<
     defaultModules: ['finance'],
   },
   audit: {
-    label: 'Administration / Audit',
-    amharicLabel: 'አድሚኒስትሬሽን / ኦዲት',
+    label: 'Audit',
+    amharicLabel: 'ኦዲት',
     defaultModules: ['audit'],
   },
   itadmin: {
