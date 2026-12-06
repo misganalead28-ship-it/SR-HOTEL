@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -12,8 +12,23 @@ import {
   ShieldCheck,
   User as UserIcon,
 } from 'lucide-react';
-import { Language } from '../../types/hotel';
+import { Language, SystemUser, UserRole } from '../../types/hotel';
+import {
+  DEFAULT_ROLE_USERNAMES,
+  ROLE_DISPLAY_META,
+  UNIFIED_DEFAULT_PASSWORD,
+} from '../../utils/staffHelpers';
 import { QrMenuModal } from '../menu/PublicQrMenu';
+
+export interface LoginOptionDto {
+  id: string;
+  username: string;
+  name: string;
+  amharicName: string;
+  role: UserRole;
+  roleLabel: string;
+  roleAmharicLabel: string;
+}
 
 interface AuthGateProps {
   language: Language;
@@ -41,6 +56,58 @@ interface AuthGateProps {
 const BRAND_LOGO_URL =
   '/assets/aistudio/Sidama_Rediet_Hotel_Logo_dc875741.png';
 
+function buildFallbackLoginOptions(): LoginOptionDto[] {
+  const cachedOptions: LoginOptionDto[] = [];
+  try {
+    const raw = localStorage.getItem('srh_ops_cache_v6');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { users?: SystemUser[]; staffPurgedV3?: boolean };
+      if (Array.isArray(parsed.users)) {
+        for (const u of parsed.users) {
+          if (!u.active) continue;
+          if (u.role === 'audit' || u.role === 'itadmin') continue;
+          if (!parsed.staffPurgedV3 && u.role !== 'owner' && u.role !== 'manager') continue;
+          const uname = (u.username || DEFAULT_ROLE_USERNAMES[u.role] || u.id).trim();
+          const meta = ROLE_DISPLAY_META[u.role];
+          if (!uname || !meta) continue;
+          cachedOptions.push({
+            id: u.id,
+            username: uname,
+            name: u.name || meta.label,
+            amharicName: u.amharicName || meta.amharicLabel,
+            role: u.role,
+            roleLabel: meta.label,
+            roleAmharicLabel: meta.amharicLabel,
+          });
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  const seenUsernames = new Set(cachedOptions.map((o) => o.username.toLowerCase()));
+  for (const role of ['owner', 'manager'] as UserRole[]) {
+    const uname = DEFAULT_ROLE_USERNAMES[role];
+    const hasRoleOrName =
+      cachedOptions.some((o) => o.role === role) || seenUsernames.has(uname.toLowerCase());
+    if (!hasRoleOrName) {
+      const meta = ROLE_DISPLAY_META[role];
+      cachedOptions.push({
+        id: `role-${role}`,
+        username: uname,
+        name: meta.label,
+        amharicName: meta.amharicLabel,
+        role,
+        roleLabel: meta.label,
+        roleAmharicLabel: meta.amharicLabel,
+      });
+    }
+  }
+
+  return cachedOptions;
+}
+
 export const AuthGate: React.FC<AuthGateProps> = ({
   language,
   onToggleLanguage,
@@ -54,7 +121,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   onSetupAdmin,
   onOpenPublicMenu,
 }) => {
-  const [username, setUsername] = useState('');
+  const [loginOptions, setLoginOptions] = useState<LoginOptionDto[]>(() =>
+    buildFallbackLoginOptions()
+  );
+  const [username, setUsername] = useState<string>(() => {
+    const initial = buildFallbackLoginOptions();
+    return initial[0]?.username ?? 'owner';
+  });
   const [password, setPassword] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -66,8 +139,36 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [setupFullName, setSetupFullName] = useState('Kidist Zenebe');
   const [setupPassword, setSetupPassword] = useState('');
   const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
-  const [createStarterStaff, setCreateStarterStaff] = useState(true);
+  const [createStarterStaff, setCreateStarterStaff] = useState(false);
   const [staffPassword, setStaffPassword] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/login-options')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { options?: LoginOptionDto[] } | null) => {
+        if (cancelled || !data || !Array.isArray(data.options) || data.options.length === 0) {
+          return;
+        }
+        const filtered = data.options.filter(
+          (o) => o.role !== 'audit' && o.role !== 'itadmin'
+        );
+        if (filtered.length > 0) {
+          setLoginOptions(filtered);
+          setUsername((prev) =>
+            filtered.some((o) => o.username.toLowerCase() === prev.toLowerCase())
+              ? prev
+              : filtered[0].username
+          );
+        }
+      })
+      .catch(() => {
+        // Keep local fallback options
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsAdminSetup]);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,8 +176,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     if (!username.trim() || !password) {
       setErrorMsg(
         language === 'am'
-          ? 'እባክዎ የተጠቃሚ ስም እና ፓስወርድ ያስገቡ።'
-          : 'Please enter both username and password.'
+          ? 'እባክዎ የተጠቃሚ ስም ይምረጡ እና ፓስወርድ ያስገቡ።'
+          : 'Please select a username/role and enter your password.'
       );
       return;
     }
@@ -146,13 +247,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     if (externalError === 'ACCESS_PENDING_ADMIN') {
       const emailLabel = pendingUserEmail ? ` (${pendingUserEmail})` : '';
       return language === 'am'
-        ? `ይህ የGoogle መለያ${emailLabel} ገና አልጸደቀም። ባለቤቱ (Misganalead28@gmail.com) በAdministration -> Staff Login Accounts ውስጥ ፈቃድ እንዲሰጡ ይጠይቁ ወይም ከታች በUsername እና Password ይግቡ።`
-        : `This Google account${emailLabel} is not approved yet. Ask the Owner (Misganalead28@gmail.com) to approve/add this email under Staff Login Accounts, or sign in with Username & Password below.`;
+        ? `ይህ የGoogle መለያ${emailLabel} ገና አልጸደቀም። ባለቤቱ (Misganalead28@gmail.com) በባለቤት ክፍል -> የሰራተኛ አካውንቶች ውስጥ ፈቃድ እንዲሰጡ ይጠይቁ ወይም ከታች ይግቡ።`
+        : `This Google account${emailLabel} is not approved yet. Ask the Owner (Misganalead28@gmail.com) to approve this email under Owner Workspace -> Staff Accounts, or sign in below.`;
     }
     if (externalError === 'EMAIL_NOT_VERIFIED') {
       return language === 'am'
-        ? 'የGoogle ኢሜይልዎ ገና አልተረጋገጠም። እባክዎ ኢሜይልዎን ያረጋግጡ ወይም ከታች በUsername እና Password ይግቡ።'
-        : 'Your Google account email is not verified. Verify your email or sign in with Username & Password below.';
+        ? 'የGoogle ኢሜይልዎ ገና አልተረጋገጠም። እባክዎ ኢሜይልዎን ያረጋግጡ ወይም ከታች በዝርዝር ውስጥ መርጠው ይግቡ።'
+        : 'Your Google account email is not verified. Verify your email or select your role below.';
     }
     return externalError;
   }, [externalError, language, pendingUserEmail]);
@@ -330,23 +431,23 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   />
                   <span>
                     {language === 'am'
-                      ? 'ለሁሉም የስራ ክፍሎች መነሻ ፓስወርድ አዘጋጅ'
-                      : 'Create starter accounts for department roles'}
+                      ? `ለሥራ አስኪያጅ መነሻ መግቢያ (${UNIFIED_DEFAULT_PASSWORD}) አዘጋጅ`
+                      : `Create starter Manager login (default: ${UNIFIED_DEFAULT_PASSWORD})`}
                   </span>
                 </label>
                 {createStarterStaff && (
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">
                       {language === 'am'
-                        ? 'የአስተናጋጅ መነሻ ፓስወርድ (አማራጭ)'
-                        : 'Waiter Starter Password (Optional)'}
+                        ? 'የሰራተኞች መነሻ ፓስወርድ (አማራጭ)'
+                        : 'Department Starter Password (Optional)'}
                     </label>
                     <input
                       type="password"
                       minLength={4}
                       value={staffPassword}
                       onChange={(e) => setStaffPassword(e.target.value)}
-                      placeholder="Optional (defaults: manager123, cashier123, store123...)"
+                      placeholder={`Optional (default: ${UNIFIED_DEFAULT_PASSWORD} for all roles)`}
                       className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                   </div>
@@ -374,28 +475,28 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             <form onSubmit={handlePasswordSubmit} className="space-y-4 text-xs">
               <div>
                 <label htmlFor="login-username" className="block font-semibold text-slate-700 mb-1.5">
-                  {language === 'am' ? 'የተጠቃሚ ስም (Username)' : 'Username'}
+                  {language === 'am' ? 'የተጠቃሚ ስም / የስራ ክፍል ይምረጡ (Username / Role)' : 'Select Staff / Role (Username)'}
                 </label>
                 <div className="relative">
-                  <UserIcon className="w-4 h-4 text-[#D97706] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
+                  <UserIcon className="w-4 h-4 text-[#D97706] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <select
                     id="login-username"
-                    type="text"
                     required
-                    autoFocus
-                    autoComplete="username"
                     value={username}
                     onChange={(e) => {
                       setUsername(e.target.value);
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    placeholder={
-                      language === 'am'
-                        ? 'Hotel ወይም የተጠቃሚ ስም (Username)'
-                        : 'Hotel or username (e.g. Hotel, owner, cashier)'
-                    }
-                    className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-lg bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  />
+                    className="w-full pl-9 pr-8 py-2.5 border border-slate-300 rounded-lg bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer"
+                  >
+                    {loginOptions.map((opt) => (
+                      <option key={opt.id} value={opt.username}>
+                        {language === 'am'
+                          ? `${opt.amharicName || opt.name} — ${opt.roleAmharicLabel} (@${opt.username})`
+                          : `${opt.name} — ${opt.roleLabel} (${opt.roleAmharicLabel})`}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -409,13 +510,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     id="login-password"
                     type="password"
                     required
+                    autoFocus
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    placeholder="••••••••"
+                    placeholder={
+                      language === 'am'
+                        ? `ፓስወርድ ያስገቡ (መነሻ: ${UNIFIED_DEFAULT_PASSWORD})`
+                        : `Enter password (first-time default: ${UNIFIED_DEFAULT_PASSWORD})`
+                    }
                     className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
                 </div>
@@ -490,6 +596,194 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           onOpenPublicMenu={onOpenPublicMenu}
         />
       )}
+    </div>
+  );
+};
+
+interface ForcePersonalPasswordScreenProps {
+  language: Language;
+  onToggleLanguage: () => void;
+  activeUser: SystemUser;
+  onSavePersonalPassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onSignOut: () => Promise<void>;
+}
+
+export const ForcePersonalPasswordScreen: React.FC<ForcePersonalPasswordScreenProps> = ({
+  language,
+  onToggleLanguage,
+  activeUser,
+  onSavePersonalPassword,
+  onSignOut,
+}) => {
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const meta = ROLE_DISPLAY_META[activeUser.role];
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    const cleanNew = newPassword.trim();
+    const cleanConfirm = confirmPassword.trim();
+    if (cleanNew.length < 4) {
+      setErrorMsg(
+        language === 'am'
+          ? 'አዲሱ የይለፍ ቃል ቢያንስ 4 ቁምፊ መሆን አለበት።'
+          : 'New password must be at least 4 characters.'
+      );
+      return;
+    }
+    if (cleanNew === UNIFIED_DEFAULT_PASSWORD) {
+      setErrorMsg(
+        language === 'am'
+          ? `እባክዎ ከመነሻው ፓስወርድ (${UNIFIED_DEFAULT_PASSWORD}) የተለየ የግል ፓስወርድ ይምረጡ።`
+          : `Please choose a personal password different from ${UNIFIED_DEFAULT_PASSWORD}.`
+      );
+      return;
+    }
+    if (cleanNew !== cleanConfirm) {
+      setErrorMsg(
+        language === 'am' ? 'ፓስወርዶቹ አይመሳሰሉም።' : 'New password and confirmation do not match.'
+      );
+      return;
+    }
+
+    setBusy(true);
+    const res = await onSavePersonalPassword(UNIFIED_DEFAULT_PASSWORD, cleanNew);
+    setBusy(false);
+    if (!res.ok) {
+      setErrorMsg(res.error || 'Could not save personal password.');
+      return;
+    }
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between p-4 sm:p-8 text-slate-900">
+      <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4 py-2">
+        <div className="text-sm font-bold tracking-tight text-slate-900">
+          {language === 'am' ? 'ሲዳማ ረድኤት ሆቴል' : 'Sidama Rediet Hotel'}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleLanguage}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#D97706] hover:bg-amber-700 rounded-lg cursor-pointer"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span>{language === 'en' ? 'አማርኛ' : 'English'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>{language === 'am' ? 'ውጣ' : 'Sign Out'}</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="max-w-md w-full mx-auto bg-white border border-amber-200/90 rounded-2xl overflow-hidden shadow-sm my-6">
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#D97706] via-[#F59E0B] to-[#4D7C5B]" />
+
+        <div className="bg-[#FFFBEB]/70 px-6 py-5 border-b border-amber-100 text-center space-y-1">
+          <div className="w-11 h-11 rounded-xl bg-amber-100 text-[#D97706] flex items-center justify-center mx-auto">
+            <KeyRound className="w-5 h-5" />
+          </div>
+          <h1 className="text-lg font-bold text-slate-900">
+            {language === 'am' ? 'የግል የይለፍ ቃልዎን ያዘጋጁ' : 'Set Your Personal Password'}
+          </h1>
+          <p className="text-xs font-semibold text-[#4D7C5B]">
+            {language === 'am'
+              ? `${activeUser.amharicName || activeUser.name} (${meta?.amharicLabel || activeUser.role})`
+              : `${activeUser.name} (${meta?.label || activeUser.role})`}
+          </p>
+          <p className="text-xs text-slate-600 leading-relaxed pt-1">
+            {language === 'am'
+              ? `በመነሻው ፓስወርድ (${UNIFIED_DEFAULT_PASSWORD}) ስለገቡ ወደ ስራ ክፍልዎ ከመግባትዎ በፊት የራስዎን ፓስወርድ ያስቀምጡ።`
+              : `You signed in with the default password (${UNIFIED_DEFAULT_PASSWORD}). Create your personal password before opening your workspace.`}
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
+          {errorMsg && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 leading-relaxed">
+              {errorMsg}
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="first-new-password" className="block font-semibold text-slate-700 mb-1.5">
+              {language === 'am' ? 'አዲስ የግል ፓስወርድ (ቢያንስ 4 ቁምፊ)' : 'New Personal Password (4+ characters)'}
+            </label>
+            <input
+              id="first-new-password"
+              type="password"
+              required
+              autoFocus
+              minLength={4}
+              maxLength={128}
+              value={newPassword}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="••••"
+              className="w-full px-3 py-2.5 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="first-confirm-password" className="block font-semibold text-slate-700 mb-1.5">
+              {language === 'am' ? 'ፓስወርድ በድጋሚ ያረጋግጡ' : 'Confirm Personal Password'}
+            </label>
+            <input
+              id="first-confirm-password"
+              type="password"
+              required
+              minLength={4}
+              maxLength={128}
+              value={confirmPassword}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="••••"
+              className="w-full px-3 py-2.5 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={busy}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-[#4D7C5B] hover:bg-[#3d6449] disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>
+              {busy
+                ? language === 'am'
+                  ? 'በማስቀመጥ ላይ...'
+                  : 'Saving...'
+                : language === 'am'
+                ? 'አስቀምጥ እና ወደ ስራ ክፍል ግባ'
+                : 'Save Password & Enter Workspace'}
+            </span>
+          </button>
+        </form>
+      </div>
+
+      <footer className="text-center text-xs text-slate-500">
+        {language === 'am'
+          ? 'ሲዳማ ረድኤት ሆቴል · አለታ ወንዶ'
+          : 'Sidama Rediet Hotel · Aleta Wondo'}
+      </footer>
     </div>
   );
 };

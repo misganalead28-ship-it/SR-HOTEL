@@ -50,6 +50,7 @@ export const BarModule: React.FC = () => {
     confirmRequisitionReceipt,
     createRequisition,
     recordBarSale,
+    handoverBarBonosToCashier,
     voidBarSale,
     recordWastage,
     recordBottleReturn,
@@ -167,9 +168,18 @@ export const BarModule: React.FC = () => {
     );
     const total = activeRows.reduce((sum, s) => sum + s.totalAmount, 0);
     const pendingCashier = db.barSales.filter(
-      (s) => !s.voided && (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier'
+      (s) => !s.voided && s.cashierStatus !== 'Voided' && (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier'
     );
-    return { count: activeRows.length, total, activeRows, pendingCashier };
+    const unsubmittedBonos = pendingCashier.filter((s) => !s.handedOverToCashier);
+    const unsubmittedTotal = unsubmittedBonos.reduce((sum, s) => sum + s.totalAmount, 0);
+    return {
+      count: activeRows.length,
+      total,
+      activeRows,
+      pendingCashier,
+      unsubmittedBonos,
+      unsubmittedTotal,
+    };
   }, [db.barSales, todayISO]);
 
   const customerBottleEntries = useMemo(
@@ -200,31 +210,19 @@ export const BarModule: React.FC = () => {
         {
           id: 'stock',
           label: language === 'am' ? 'የባር ስቶክ እና ጥያቄ' : 'Bar Stock & Requests',
-          badge: pendingDeliveries.length > 0 ? pendingDeliveries.length : undefined,
         },
         {
           id: 'wastage_voids',
           label: language === 'am' ? 'ብልሽት እና የተሰረዙ' : 'Wastage & Voided Bonos',
-          badge:
-            todaySalesSummary.pendingCashier.length > 0
-              ? todaySalesSummary.pendingCashier.length
-              : undefined,
         },
         {
           id: 'bottle_returns',
           label: language === 'am' ? 'ጠርሙስ እና መመለሻ' : 'Customer Bottles & Returns',
-          badge: openCustomerBottlesCount > 0 ? openCustomerBottlesCount : undefined,
         },
       ],
       'sales'
     );
-  }, [
-    registerHeaderTasks,
-    language,
-    pendingDeliveries.length,
-    todaySalesSummary.pendingCashier.length,
-    openCustomerBottlesCount,
-  ]);
+  }, [registerHeaderTasks, language]);
 
   useEffect(() => {
     setSalesSubView('pos');
@@ -400,6 +398,7 @@ export const BarModule: React.FC = () => {
           : `Bar Bono ${usedBono}: ${saleQty}x ${activeMenuItem.name} (${formatETB(total)}) deducted from Bar Shelf & reported to Cashier.`,
       });
       setSaleQty(1);
+      setPaymentMethod('Cash');
       setBonoNumber(nextBono);
       setIsCreditSale(false);
       setCreditParty('');
@@ -420,8 +419,8 @@ export const BarModule: React.FC = () => {
           <Lock className="w-4 h-4 text-[#D97706] shrink-0" />
           <span>
             {language === 'am'
-              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) በፋይናንስ ተዘግቷል (Day Locked)። አዲስ ሽያጭ ለመመዝገብ ባለቤት ወይም ኦዲት ቀኑን መክፈት አለባቸው።`
-              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Finance handover. Owner or Audit must unlock the day before recording new Bar sales.`}
+              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) በፋይናንስ ተዘግቷል (Day Locked)። አዲስ ሽያጭ ለመመዝገብ ባለቤት ወይም ሥራ አስኪያጅ ቀኑን መክፈት አለባቸው።`
+              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Finance handover. Owner or Manager must unlock the day before recording new Bar sales.`}
           </span>
         </div>
       )}
@@ -590,9 +589,6 @@ export const BarModule: React.FC = () => {
                     </h2>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="text-xs font-mono font-bold text-[#2E5A3D] tabular-nums">
-                      {language === 'am' ? 'የዛሬ ባር ሽያጭ' : 'Bar Today'}: {formatETB(todaySalesSummary.total)}
-                    </div>
                     <button
                       type="button"
                       onClick={() => setSalesSubView('availability')}
@@ -832,8 +828,8 @@ export const BarModule: React.FC = () => {
                 }`}
               >
                 {language === 'am'
-                  ? `ከስቶር የመጡ መጠጦች (${pendingDeliveries.length})`
-                  : `Incoming Store Deliveries (${pendingDeliveries.length})`}
+                  ? 'ከስቶር የመጡ መጠጦች'
+                  : 'Incoming Store Deliveries'}
               </button>
             </div>
             <button
@@ -857,9 +853,6 @@ export const BarModule: React.FC = () => {
                       : 'Incoming Store Deliveries to Bar'}
                   </span>
                 </div>
-                <span className="text-xs font-mono font-bold text-[#D97706]">
-                  {pendingDeliveries.length}
-                </span>
               </div>
 
               {pendingDeliveries.length === 0 ? (
@@ -977,8 +970,8 @@ export const BarModule: React.FC = () => {
                 }`}
               >
                 {language === 'am'
-                  ? `ካሸር የሚጠብቁ ቦኖዎች (${todaySalesSummary.pendingCashier.length})`
-                  : `Pending Cashier Sync (${todaySalesSummary.pendingCashier.length})`}
+                  ? 'ካሸር የሚጠብቁ ቦኖዎች'
+                  : 'Pending Cashier Sync'}
               </button>
               <button
                 type="button"
@@ -1004,15 +997,54 @@ export const BarModule: React.FC = () => {
 
           {wastageSubView === 'pending' ? (
             <div className="bg-white border border-amber-200 rounded-xl p-5 space-y-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="flex items-center justify-between pb-2.5 border-b border-amber-100">
-                <h3 className="text-sm font-bold text-slate-900">
-                  {language === 'am'
-                    ? 'ካሸር ማረጋገጫ የሚጠብቁ የባር ቦኖዎች'
-                    : 'Bar Bonos Awaiting Cashier Sync'}
-                </h3>
-                <span className="text-xs font-mono font-bold text-[#D97706] tabular-nums">
-                  {todaySalesSummary.pendingCashier.length}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-100">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {language === 'am'
+                      ? 'ካሸር ማረጋገጫ የሚጠብቁ የባር ቦኖዎች'
+                      : 'Bar Bonos Awaiting Cashier Sync'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    {language === 'am'
+                      ? `ያልተረከቡ ከአስተናጋጅ የተሰበሰቡ ቦኖዎች፡ ${todaySalesSummary.unsubmittedBonos.length} (${formatETB(
+                          todaySalesSummary.unsubmittedTotal
+                        )})`
+                      : `Unsubmitted bonos collected from waiters: ${todaySalesSummary.unsubmittedBonos.length} (${formatETB(
+                          todaySalesSummary.unsubmittedTotal
+                        )})`}
+                  </p>
+                </div>
+                {todaySalesSummary.unsubmittedBonos.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={todayLocked || busyKey !== null}
+                    onClick={() =>
+                      runLocked('handover-all', () => {
+                        const res = handoverBarBonosToCashier();
+                        setFeedback({
+                          ok: res.ok,
+                          text: res.ok
+                            ? language === 'am'
+                              ? `${res.count ?? 0} ቦኖዎች (${formatETB(
+                                  res.totalAmount ?? 0
+                                )}) ወደ ካሸር ተረክበዋል፤ ያልተረከበ ባላንስ ወደ 0.00 ETB ተመልሷል።`
+                              : `Handed over ${res.count ?? 0} collected bono(s) (${formatETB(
+                                  res.totalAmount ?? 0
+                                )}) to Cashier; unsubmitted balance reset to 0.00 ETB.`
+                            : res.error ?? 'Handover failed.',
+                        });
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#D97706] hover:bg-amber-700 text-white text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 no-print"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {language === 'am'
+                        ? `የተሰበሰቡትን አስረክብ (${formatETB(todaySalesSummary.unsubmittedTotal)})`
+                        : `Hand Over Bonos (${formatETB(todaySalesSummary.unsubmittedTotal)})`}
+                    </span>
+                  </button>
+                )}
               </div>
               {todaySalesSummary.pendingCashier.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-500">
@@ -1025,7 +1057,11 @@ export const BarModule: React.FC = () => {
                   {todaySalesSummary.pendingCashier.map((s) => (
                     <div
                       key={s.id}
-                      className="p-3 rounded-lg bg-amber-50/50 border border-amber-200 flex items-center justify-between gap-2 text-xs tabular-nums"
+                      className={`p-3 rounded-lg border flex items-center justify-between gap-2 text-xs tabular-nums ${
+                        s.handedOverToCashier
+                          ? 'bg-[#ECFDF5]/60 border-emerald-200'
+                          : 'bg-amber-50/50 border-amber-200'
+                      }`}
                     >
                       <div className="min-w-0">
                         <div className="font-bold text-slate-900 truncate">
@@ -1033,7 +1069,15 @@ export const BarModule: React.FC = () => {
                         </div>
                         <div className="text-slate-600">
                           <strong className="font-mono text-slate-900">{formatETB(s.totalAmount)}</strong> ·{' '}
-                          {s.isCredit ? `Credit · ${s.creditParty || 'Customer'}` : 'Pending Cashier'}
+                          {s.isCredit
+                            ? `Credit · ${s.creditParty || 'Customer'}`
+                            : s.handedOverToCashier
+                            ? language === 'am'
+                              ? 'ተረክቧል · ካሸር የሚጠብቅ'
+                              : 'Handed Over · Awaiting Cashier'
+                            : language === 'am'
+                            ? 'ያልተረከበ (ባር ላይ)'
+                            : 'Unsubmitted (Barman)'}
                         </div>
                       </div>
                       <button

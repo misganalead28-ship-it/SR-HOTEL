@@ -139,11 +139,12 @@ service cloud.firestore {
 
     function isValidHotelMeta(data) {
       return data.keys().hasAll(['ownerUid', 'catalogHydrated', 'hotelName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerUid', 'catalogHydrated', 'catalogAutoSeededV1', 'demoPurgedV2', 'hotelName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'catalogHydrated', 'catalogAutoSeededV1', 'demoPurgedV2', 'staffPurgedV3', 'hotelName', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerUid)
         && data.catalogHydrated is bool
         && isOptBool(data, 'catalogAutoSeededV1')
         && isOptBool(data, 'demoPurgedV2')
+        && isOptBool(data, 'staffPurgedV3')
         && data.hotelName is string && data.hotelName.size() >= 1 && data.hotelName.size() <= 120
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -151,7 +152,7 @@ service cloud.firestore {
 
     function isValidSystemUser(data) {
       return data.keys().hasAll(['id', 'ownerUid', 'name', 'amharicName', 'email', 'phone', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'username', 'name', 'amharicName', 'email', 'phone', 'role', 'pinCode', 'active', 'customModules', 'customPermissions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'username', 'name', 'amharicName', 'email', 'phone', 'role', 'pinCode', 'mustChangePassword', 'active', 'customModules', 'customPermissions', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
         && isOptString(data, 'username', 60)
@@ -161,6 +162,7 @@ service cloud.firestore {
         && data.phone is string && data.phone.size() <= 40
         && isValidRole(data.role)
         && isOptString(data, 'pinCode', 20)
+        && isOptBool(data, 'mustChangePassword')
         && data.active is bool
         && (!('customModules' in data) || (data.customModules is list && data.customModules.size() <= 10 && (data.customModules.size() == 0 || data.customModules[0] is string)))
         && (!('customPermissions' in data) || data.customPermissions is map)
@@ -469,7 +471,7 @@ service cloud.firestore {
 
     function isValidBarSale(data) {
       return data.keys().hasAll(['id', 'ownerUid', 'date', 'menuItemId', 'itemName', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'recordedBy', 'createdAt'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'bonoNumber', 'date', 'menuItemId', 'itemName', 'inventoryItemId', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'cashierStatus', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'transactionId', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'bonoNumber', 'date', 'menuItemId', 'itemName', 'inventoryItemId', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'cashierStatus', 'handedOverToCashier', 'handedOverAt', 'handedOverBy', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'transactionId', 'recordedBy', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
         && isOptString(data, 'bonoNumber', 40)
@@ -485,6 +487,9 @@ service cloud.firestore {
         && isOptString(data, 'creditParty', 120)
         && isOptBool(data, 'creditSettled')
         && (!('cashierStatus' in data) || data.cashierStatus in ['Pending Cashier', 'Synced with Cashier', 'Voided'])
+        && isOptBool(data, 'handedOverToCashier')
+        && isOptString(data, 'handedOverAt', 40)
+        && isOptString(data, 'handedOverBy', 120)
         && isOptString(data, 'syncedBy', 120)
         && isOptString(data, 'syncedAt', 40)
         && isOptBool(data, 'voided')
@@ -782,7 +787,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (isRecordOwner() || isAdmin())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['catalogHydrated', 'catalogAutoSeededV1', 'demoPurgedV2', 'hotelName', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['catalogHydrated', 'catalogAutoSeededV1', 'demoPurgedV2', 'staffPurgedV3', 'hotelName', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(metaId);
     }
 
@@ -805,7 +810,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (isRecordOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'name', 'amharicName', 'email', 'phone', 'role', 'pinCode', 'active', 'customModules', 'customPermissions', 'updatedAt']))
+          (isRecordOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'name', 'amharicName', 'email', 'phone', 'role', 'pinCode', 'mustChangePassword', 'active', 'customModules', 'customPermissions', 'updatedAt']))
         );
       allow delete: if isValidId(systemUserId) && (isAdmin() || isRecordOwner());
     }
@@ -1211,6 +1216,13 @@ service cloud.firestore {
             isRecordOwner()
             && incoming().cashierStatus in ['Synced with Cashier', 'Voided']
             && incoming().diff(existing()).affectedKeys().hasOnly(['cashierStatus', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'transactionId', 'updatedAt'])
+          ) ||
+          (
+            isRecordOwner()
+            && (!('cashierStatus' in existing()) || existing().cashierStatus == 'Pending Cashier')
+            && incoming().cashierStatus == 'Pending Cashier'
+            && incoming().handedOverToCashier == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['handedOverToCashier', 'handedOverAt', 'handedOverBy', 'updatedAt'])
           )
         );
       allow delete: if isValidId(saleId) && (isAdmin() || isRecordOwner());

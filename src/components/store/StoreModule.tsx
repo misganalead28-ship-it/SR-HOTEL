@@ -7,6 +7,7 @@ import {
   PackageCheck,
   Pencil,
   Plus,
+  RefreshCw,
   Repeat,
   Search,
   Send,
@@ -101,6 +102,7 @@ export const StoreModule: React.FC = () => {
     updateBottleReturnProgress,
     addInventoryItem,
     updateFixedAsset,
+    refreshWorkspaceState,
   } = useHotel();
 
   const todayISO = getTodayISO();
@@ -190,7 +192,7 @@ export const StoreModule: React.FC = () => {
   const [newAssetLifespan, setNewAssetLifespan] = useState(ASSET_LIFESPANS[2]);
   const [newAssetStatus, setNewAssetStatus] = useState<string>('Active');
   const [newAssetQty, setNewAssetQty] = useState('1');
-  const [newAssetCost, setNewAssetCost] = useState('15000');
+  const [newAssetCost, setNewAssetCost] = useState('');
 
   // Edit Fixed Asset modal state
   const [editingAsset, setEditingAsset] = useState<InventoryItem | null>(null);
@@ -240,18 +242,14 @@ export const StoreModule: React.FC = () => {
         {
           id: 'receive_stock',
           label: language === 'am' ? 'እቃ መቀበል እና ማተሳሰብ' : 'Receive & Reconcile',
-          badge: pendingPurchases.length > 0 ? pendingPurchases.length : undefined,
         },
         {
           id: 'issue_dept',
           label: language === 'am' ? 'ለክፍሎች እቃ ማውጣት' : 'Issue to Departments',
-          badge: pendingDeptRequests.length > 0 ? pendingDeptRequests.length : undefined,
         },
         {
           id: 'crates_bottles',
           label: language === 'am' ? 'ባዶ ሳጥኖች እና ጠርሙሶች' : 'Empty Crates & Bottles',
-          badge:
-            pendingBottleConfirmations.length > 0 ? pendingBottleConfirmations.length : undefined,
         },
         {
           id: 'stock_balance',
@@ -264,13 +262,7 @@ export const StoreModule: React.FC = () => {
       ],
       'receive_stock'
     );
-  }, [
-    registerHeaderTasks,
-    language,
-    pendingPurchases.length,
-    pendingDeptRequests.length,
-    pendingBottleConfirmations.length,
-  ]);
+  }, [registerHeaderTasks, language]);
 
   const currentTask = activeTaskId || 'receive_stock';
 
@@ -467,6 +459,7 @@ export const StoreModule: React.FC = () => {
           : `Issued ${q} ${selectedIssueItem.unit} of ${selectedIssueItem.name} to ${issueDept}.`,
       });
       setIssueQty('1');
+      setIssueStaff('');
     });
   };
 
@@ -485,6 +478,7 @@ export const StoreModule: React.FC = () => {
         notes: reqNote.trim() || undefined,
       });
       setShowRequestOwner(false);
+      setReqQty('5');
       setReqNote('');
       setFeedback({
         ok: true,
@@ -559,6 +553,7 @@ export const StoreModule: React.FC = () => {
       setNewAssetName('');
       setNewAssetAmName('');
       setNewAssetQty('1');
+      setNewAssetCost('');
       setFeedback({
         ok: true,
         text:
@@ -740,11 +735,6 @@ export const StoreModule: React.FC = () => {
                 }`}
               >
                 <span>{language === 'am' ? 'ከባለቤቱ የገባ እቃ መቀበል' : 'Receive Purchased Stock'}</span>
-                {pendingPurchases.length > 0 && (
-                  <span className="rounded-md px-1.5 py-0.5 font-mono text-[10px] bg-amber-100 text-amber-900">
-                    {pendingPurchases.length}
-                  </span>
-                )}
               </button>
               <button
                 type="button"
@@ -779,9 +769,27 @@ export const StoreModule: React.FC = () => {
                         : 'Receive Purchased Stock'}
                     </h2>
                   </div>
-                  <span className="text-xs font-mono font-bold text-slate-500 tabular-nums">
-                    {pendingPurchases.length}
-                  </span>
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() =>
+                      runLocked('refresh-store-purchases', () => {
+                        void refreshWorkspaceState().then(() => {
+                          setFeedback({
+                            ok: true,
+                            text:
+                              language === 'am'
+                                ? 'ከባለቤቱ የተላኩ ግዢዎች ታድሰዋል።'
+                                : 'Pending purchases refreshed.',
+                          });
+                        });
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-amber-50 text-xs font-semibold text-slate-700 cursor-pointer no-print disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#D97706]" />
+                    <span>{language === 'am' ? 'አድስ' : 'Refresh'}</span>
+                  </button>
                 </div>
 
                 {pendingPurchases.length === 0 ? (
@@ -966,11 +974,6 @@ export const StoreModule: React.FC = () => {
                 }`}
               >
                 <span>{language === 'am' ? 'የክፍሎች የእቃ ጥያቄዎች' : 'Department Requests'}</span>
-                {pendingDeptRequests.length > 0 && (
-                  <span className="rounded-md px-1.5 py-0.5 font-mono text-[10px] bg-amber-100 text-amber-900">
-                    {pendingDeptRequests.length}
-                  </span>
-                )}
               </button>
               <button
                 type="button"
@@ -1002,9 +1005,6 @@ export const StoreModule: React.FC = () => {
                       ? 'የባር፣ የኪችን እና የጀበና ቡና የእቃ ጥያቄዎች'
                       : 'Department Stock Requests'}
                   </h2>
-                  <span className="text-xs font-mono font-bold text-slate-500 tabular-nums">
-                    {pendingDeptRequests.length}
-                  </span>
                 </div>
 
                 {pendingDeptRequests.length === 0 ? (
@@ -1253,9 +1253,7 @@ export const StoreModule: React.FC = () => {
                 >
                   <Download className="w-3.5 h-3.5 text-[#D97706]" />
                   <span>
-                    {language === 'am'
-                      ? `እንቅስቃሴ CSV (${db.movements.length})`
-                      : `Export Movements CSV (${db.movements.length})`}
+                    {language === 'am' ? 'እንቅስቃሴ CSV' : 'Export Movements CSV'}
                   </span>
                 </button>
                 <TableExportBar
@@ -1368,20 +1366,7 @@ export const StoreModule: React.FC = () => {
                 }`}
               >
                 <span>{language === 'am' ? 'አዲስ መዝገብ / ከባር መረከብ' : 'Record Entry & Bar Returns'}</span>
-                {pendingBottleConfirmations.length > 0 && (
-                  <span className="rounded-md px-1.5 py-0.5 font-mono text-[10px] bg-amber-100 text-amber-900">
-                    {pendingBottleConfirmations.length}
-                  </span>
-                )}
               </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-slate-700">
-              <span className="px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
-                {language === 'am' ? 'ደንበኛ' : 'Cust'}: {crateSummary.customerOpenCrates}C / {crateSummary.customerOpenBottles}B
-              </span>
-              <span className="px-2.5 py-1 rounded-md bg-[#ECFDF5] border border-emerald-200 text-[#2E5A3D] font-semibold">
-                {language === 'am' ? 'አከፋፋይ' : 'Dist'}: {crateSummary.distributorOpenCrates}C / {crateSummary.distributorOpenBottles}B
-              </span>
             </div>
           </div>
 
@@ -1818,44 +1803,6 @@ export const StoreModule: React.FC = () => {
       {/* =================================================================== */}
       {currentTask === 'fixed_assets' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {language === 'am' ? 'ጠቅላላ የተመዘገቡ ንብረቶች' : 'Total Registered Assets'}
-              </div>
-              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-950">
-                {assetSummary.totalUnits}{' '}
-                <span className="text-xs font-normal text-slate-500">
-                  ({assetSummary.totalTypes} {language === 'am' ? 'ዓይነት' : 'types'})
-                </span>
-              </div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {language === 'am' ? 'በአገልግሎት ላይ (Active)' : 'Active in Service'}
-              </div>
-              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-emerald-700">
-                {assetSummary.activeCount}
-              </div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {language === 'am' ? 'ጥገና ላይ (Under Repair)' : 'Under Repair'}
-              </div>
-              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-amber-700">
-                {assetSummary.repairCount}
-              </div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {language === 'am' ? 'ጠቅላላ የንብረት ዋጋ' : 'Total Asset Value'}
-              </div>
-              <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-950">
-                {formatETB(assetSummary.totalValue)}
-              </div>
-            </div>
-          </div>
-
           {/* Fixed Assets Table + LOV Filters */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
@@ -2295,6 +2242,7 @@ export const StoreModule: React.FC = () => {
                     required
                     value={newAssetCost}
                     onChange={(e) => setNewAssetCost(e.target.value)}
+                    placeholder="15000"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono tabular-nums"
                   />
                 </div>

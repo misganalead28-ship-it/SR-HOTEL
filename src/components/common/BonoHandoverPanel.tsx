@@ -1105,18 +1105,6 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
 
           {mode === 'cashier' && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-[#ECFDF5] px-3 py-1.5 font-semibold text-[#2E5A3D]">
-                <Coins className="h-3.5 w-3.5 text-[#4D7C5B]" />
-                <span>{label('Stock', 'ክምችት')}:</span>
-                <span className="font-mono font-bold tabular-nums">
-                  {totalCashierStockQty} pcs · {formatETB(totalCashierStockValue)}
-                </span>
-              </div>
-              <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-white px-3 py-1.5 font-semibold text-amber-900">
-                <Banknote className="h-3.5 w-3.5 text-[#D97706]" />
-                <span>{label('Shift Cash', 'የፈረቃ ገንዘብ')}:</span>
-                <span className="font-mono font-bold tabular-nums">{formatETB(shiftCashBalance)}</span>
-              </div>
               <button
                 type="button"
                 onClick={exportBonoHandoversCsv}
@@ -1146,15 +1134,6 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
                   }`}
                 >
                   <span>{label(tab.en, tab.am)}</span>
-                  {tab.badge > 0 && (
-                    <span
-                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                        active ? 'bg-white text-[#D97706]' : 'bg-amber-100 text-amber-900'
-                      }`}
-                    >
-                      {tab.badge}
-                    </span>
-                  )}
                 </button>
               );
             })}

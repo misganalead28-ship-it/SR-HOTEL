@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { createSeedDatabase } from '../data/seedData';
 import {
   auth,
@@ -88,6 +88,7 @@ import {
   isValidEmailFormat,
   LIMITS,
   normalizeEmail,
+  purgeNonOwnerStaffFromFirestore,
   removeUserGrantFromFirestore,
   sanitizeId,
   seedDatabaseToFirestore,
@@ -132,6 +133,7 @@ import {
   resolveActiveWaiters,
   resolveEffectivePermissions,
   ROLE_DISPLAY_META,
+  UNIFIED_DEFAULT_PASSWORD,
   verifyPasswordSaltedSha256,
 } from '../utils/staffHelpers';
 
@@ -182,10 +184,15 @@ function mergeRolePermissionLists(
     const upd = byRole.get(def.role);
     if (!upd) return def;
     const isExplicitlyReset = upd.passwordCustomized === false && !upd.passwordHash;
+    const rawModules =
+      Array.isArray(upd.modules) && upd.modules.length > 0 ? upd.modules : def.modules;
+    const normalizedModules = Array.from(
+      new Set<AppModule>(rawModules.map((m) => (m === 'audit' ? 'owner_manager' : m)))
+    );
     return {
       ...def,
       ...upd,
-      modules: Array.isArray(upd.modules) && upd.modules.length > 0 ? upd.modules : def.modules,
+      modules: normalizedModules,
       capabilities: { ...def.capabilities, ...(upd.capabilities ?? {}) },
       passwordHash: isExplicitlyReset ? undefined : upd.passwordHash || def.passwordHash,
       passwordCustomized:
@@ -529,6 +536,7 @@ interface ServerUserDto {
   phone: string;
   role: UserRole;
   pinCode?: string;
+  mustChangePassword?: boolean;
   active: boolean;
   customModules?: AppModule[];
   customPermissions?: Partial<Record<PermissionCapabilityKey, boolean>>;
@@ -539,11 +547,13 @@ interface HotelContextValue {
   firebaseUser: User | null;
   authToken: string | null;
   isPasswordSession: boolean;
+  requiresPasswordChange: boolean;
   needsAdminSetup: boolean;
   authReady: boolean;
   workspaceLoading: boolean;
   authError: string | null;
   retryWorkspaceConnection: () => void;
+  refreshWorkspaceState: () => Promise<void>;
   loginWithPassword: (username: string, password: string, role?: UserRole) => Promise<{ ok: boolean; error?: string }>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
@@ -727,6 +737,12 @@ interface HotelContextValue {
     isCredit?: boolean;
     creditParty?: string;
   }) => { ok: boolean; error?: string };
+  handoverBarBonosToCashier: () => {
+    ok: boolean;
+    count?: number;
+    totalAmount?: number;
+    error?: string;
+  };
   voidBarSale: (payload: {
     bonoId: string;
     reason: string;
@@ -885,6 +901,30 @@ interface HotelContextValue {
     updates: Partial<Omit<SystemUser, 'id'>> & { password?: string }
   ) => Promise<{ ok: boolean; error?: string }>;
   deleteSystemUser: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onboardStaffMember: (payload: {
+    role: UserRole;
+    name: string;
+    amharicName?: string;
+    username: string;
+    phone?: string;
+    basicSalary?: number;
+    bankOrTelebirr?: string;
+    email?: string;
+    password?: string;
+    pinCode?: string;
+    customModules?: AppModule[];
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    user?: SystemUser;
+    employee?: Employee;
+    initialPassword?: string;
+  }>;
+  purgeNonOwnerStaff: () => Promise<{
+    ok: boolean;
+    error?: string;
+    removedCount: number;
+  }>;
   updateUserRole: (id: string, role: UserRole) => void;
   saveRolePermissionConfig: (payload: {
     role: UserRole;
@@ -945,6 +985,7 @@ function consumeFifoLayers(
 
 const EMPTY_DB: HotelDatabase = {
   catalogHydrated: false,
+  staffPurgedV3: true,
   users: createSeedDatabase().users,
   tables: [],
   menuItems: createSeedDatabase().menuItems,
@@ -990,6 +1031,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [serverUser, setServerUser] = useState<SystemUser | null>(null);
+  const [requiresPasswordChange, setRequiresPasswordChange] = useState(false);
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [serverStatusReady, setServerStatusReady] = useState(false);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
@@ -1006,8 +1048,20 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   authTokenRef.current = authToken;
   const serverUserRef = useRef<SystemUser | null>(serverUser);
   serverUserRef.current = serverUser;
+  const initialSessionPasswordRef = useRef<string | null>(null);
+  const applyingRemotePollRef = useRef<boolean>(false);
+  const lastLocalMutationAtRef = useRef<number>(0);
+  const opsDirtyRef = useRef<boolean>(false);
+  const replaceAllPendingRef = useRef<boolean>(false);
 
-  const [db, setDb] = useState<HotelDatabase>(EMPTY_DB);
+  const [db, setDbState] = useState<HotelDatabase>(EMPTY_DB);
+  const setDb: React.Dispatch<React.SetStateAction<HotelDatabase>> = useCallback((action) => {
+    if (!applyingRemotePollRef.current) {
+      lastLocalMutationAtRef.current = Date.now();
+      opsDirtyRef.current = true;
+    }
+    setDbState(action);
+  }, []);
 
   const [prefs, setPrefs] = useState<HotelPrefs>(() => {
     try {
@@ -1136,6 +1190,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         if (meData && meData.user && !auth.currentUser && !authTokenRef.current) {
           const u = meData.user as ServerUserDto;
+          const mustChange = Boolean(meData.requiresPasswordChange || u.mustChangePassword);
           const mappedUser: SystemUser = {
             id: u.id,
             username: u.username,
@@ -1144,6 +1199,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             email: u.email,
             phone: u.phone || '',
             role: u.role,
+            mustChangePassword: mustChange,
             ...(Array.isArray(u.customModules) ? { customModules: u.customModules } : {}),
             ...(u.customPermissions ? { customPermissions: u.customPermissions } : {}),
             active: u.active,
@@ -1155,6 +1211,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             : undefined;
           setAuthToken(restoredToken);
           setServerUser(mappedUser);
+          setRequiresPasswordChange(mustChange);
           setAuthRole(u.role);
           setAuthError(null);
           setTerminalSessionUserId(null);
@@ -1300,7 +1357,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ? persisted.bottleReturns
             : seed.bottleReturns,
           dayLocks: Array.isArray(persisted.dayLocks) ? persisted.dayLocks : seed.dayLocks,
-          employees: Array.isArray(persisted.employees) && persisted.employees.length > 0
+          employees: Array.isArray(persisted.employees)
             ? persisted.employees
             : seed.employees,
           loans: Array.isArray(persisted.loans) ? persisted.loans : seed.loans,
@@ -1311,10 +1368,29 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           auditLogs: Array.isArray(persisted.auditLogs) ? persisted.auditLogs : seed.auditLogs,
           jebenaBatches: Array.isArray(persisted.jebenaBatches) ? persisted.jebenaBatches : [],
           rolePermissions: mergeRolePermissionLists(cachedRolePerms, persisted.rolePermissions),
+          staffPurgedV3: Boolean(persisted.staffPurgedV3),
         };
+        if (!persisted.staffPurgedV3) {
+          const keptEmployees = baseState.employees.filter((emp) => {
+            const title = String(emp.roleTitle || '').trim().toLowerCase();
+            return emp.id === 'emp-samuel' || title === 'owner' || title === 'hotel manager' || title === 'manager';
+          });
+          const keptEmpIds = new Set(keptEmployees.map((e) => e.id));
+          baseState = {
+            ...baseState,
+            staffPurgedV3: true,
+            users: baseState.users.filter((u) => u.role === 'owner' || u.role === 'manager'),
+            employees: keptEmployees,
+            loans: baseState.loans.filter(
+              (l) => l.id !== 'loan-seed-1' && keptEmpIds.has(l.employeeId)
+            ),
+            payrollRuns: baseState.payrollRuns.filter((pr) => pr.id !== 'pay-seed-1'),
+          };
+        }
       } else {
         baseState = {
           ...seed,
+          staffPurgedV3: true,
           inventory: mergeInventoryWithCsv(seed.inventory, csvItems),
           catalogHydrated: true,
           jebenaBatches: [],
@@ -1338,7 +1414,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ...(su.customPermissions ? { customPermissions: su.customPermissions } : {}),
             active: su.active,
           }));
-          baseState = { ...baseState, users: mergedUsers };
+          baseState = { ...baseState, users: mergedUsers, staffPurgedV3: true };
         }
       }
 
@@ -1355,8 +1431,14 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveRolePermissionsCache(mergedRP);
       }
 
-      setDb(baseState);
-      saveLocalOpsCache(baseState);
+      applyingRemotePollRef.current = true;
+      try {
+        setDb(baseState);
+        saveLocalOpsCache(baseState);
+        opsDirtyRef.current = false;
+      } finally {
+        applyingRemotePollRef.current = false;
+      }
       setOpsHydrated(true);
       setWorkspaceReady(true);
     } catch (err) {
@@ -1364,33 +1446,245 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  // Persist ops state cleanly on change during Password Auth session (server + local fallback cache)
+  const getOpsSyncHeaders = useCallback(async (): Promise<Record<string, string> | null> => {
+    const tok = authTokenRef.current;
+    if (tok && !tok.startsWith('offline-') && !auth.currentUser) {
+      return {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tok}`,
+      };
+    }
+    if (auth.currentUser) {
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        return {
+          'Content-Type': 'application/json',
+          Authorization: `Firebase ${idToken}`,
+        };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }, []);
+
+  const mergeByIdUnion = <T extends { id: string }>(localArr: T[], remoteArr: T[]): T[] => {
+    const map = new Map<string, T>();
+    localArr.forEach((item) => map.set(item.id, item));
+    remoteArr.forEach((item) => map.set(item.id, item));
+    return Array.from(map.values());
+  };
+
+  const refreshWorkspaceState = useCallback(async () => {
+    if (opsDirtyRef.current || Date.now() - lastLocalMutationAtRef.current < 1500) {
+      return;
+    }
+    const headers = await getOpsSyncHeaders();
+    if (!headers) return;
+    try {
+      const res = await fetch('/api/ops/state', { headers, credentials: 'include' });
+      if (!res.ok) return;
+      const json = (await res.json().catch(() => null)) as { state?: HotelDatabase | null } | null;
+      const incoming = json?.state;
+      if (!incoming || !Array.isArray(incoming.inventory)) return;
+      if (opsDirtyRef.current || Date.now() - lastLocalMutationAtRef.current < 1500) {
+        return;
+      }
+      const cachedRolePerms = loadRolePermissionsCache();
+      applyingRemotePollRef.current = true;
+      try {
+        setDb((prev) => {
+          const isGoogleMode = Boolean(auth.currentUser);
+          if (isGoogleMode) {
+            return {
+              ...prev,
+              storePurchases: mergeByIdUnion(
+                prev.storePurchases,
+                Array.isArray(incoming.storePurchases) ? incoming.storePurchases : []
+              ),
+              requisitions: mergeByIdUnion(
+                prev.requisitions,
+                Array.isArray(incoming.requisitions) ? incoming.requisitions : []
+              ),
+              storeReconciliations: mergeByIdUnion(
+                prev.storeReconciliations,
+                Array.isArray(incoming.storeReconciliations) ? incoming.storeReconciliations : []
+              ),
+              bonoHandoverEntries: mergeByIdUnion(
+                prev.bonoHandoverEntries,
+                Array.isArray(incoming.bonoHandoverEntries) ? incoming.bonoHandoverEntries : []
+              ),
+              bottleReturns: mergeByIdUnion(
+                prev.bottleReturns,
+                Array.isArray(incoming.bottleReturns) ? incoming.bottleReturns : []
+              ),
+              cashierHandovers: mergeByIdUnion(
+                prev.cashierHandovers,
+                Array.isArray(incoming.cashierHandovers) ? incoming.cashierHandovers : []
+              ),
+              financeSubmissions: mergeByIdUnion(
+                prev.financeSubmissions,
+                Array.isArray(incoming.financeSubmissions) ? incoming.financeSubmissions : []
+              ),
+              barSales: mergeByIdUnion(
+                prev.barSales,
+                Array.isArray(incoming.barSales) ? incoming.barSales : []
+              ),
+              kitchenBonos: mergeByIdUnion(
+                prev.kitchenBonos,
+                Array.isArray(incoming.kitchenBonos) ? incoming.kitchenBonos : []
+              ),
+              jebenaBatches: mergeByIdUnion(
+                prev.jebenaBatches ?? [],
+                Array.isArray(incoming.jebenaBatches) ? incoming.jebenaBatches : []
+              ),
+            };
+          }
+          const cleanInv = sanitizeInventoryList(incoming.inventory);
+          const cleanTx = (Array.isArray(incoming.transactions) ? incoming.transactions : []).filter(
+            (tx) => String(tx.category) !== 'Hall Rental'
+          );
+          const mergedRP = mergeRolePermissionLists(cachedRolePerms, incoming.rolePermissions);
+          saveRolePermissionsCache(mergedRP);
+          return {
+            ...prev,
+            catalogHydrated: Boolean(incoming.catalogHydrated ?? prev.catalogHydrated),
+            menuItems:
+              Array.isArray(incoming.menuItems) && incoming.menuItems.length > 0
+                ? normalizeStrictMenuItems(incoming.menuItems)
+                : prev.menuItems,
+            orders: Array.isArray(incoming.orders) ? incoming.orders : prev.orders,
+            bills: Array.isArray(incoming.bills) ? incoming.bills : prev.bills,
+            inventory: cleanInv.length > 0 ? cleanInv : prev.inventory,
+            movements: Array.isArray(incoming.movements) ? incoming.movements : prev.movements,
+            requisitions: Array.isArray(incoming.requisitions)
+              ? incoming.requisitions
+              : prev.requisitions,
+            storePurchases: Array.isArray(incoming.storePurchases)
+              ? incoming.storePurchases
+              : prev.storePurchases,
+            storeReconciliations: Array.isArray(incoming.storeReconciliations)
+              ? incoming.storeReconciliations
+              : prev.storeReconciliations,
+            barSales: Array.isArray(incoming.barSales) ? incoming.barSales : prev.barSales,
+            kitchenBonos: Array.isArray(incoming.kitchenBonos)
+              ? incoming.kitchenBonos
+              : prev.kitchenBonos,
+            cashierHandovers: Array.isArray(incoming.cashierHandovers)
+              ? incoming.cashierHandovers
+              : prev.cashierHandovers,
+            bonoHandoverEntries: Array.isArray(incoming.bonoHandoverEntries)
+              ? incoming.bonoHandoverEntries
+              : prev.bonoHandoverEntries,
+            financeSubmissions: Array.isArray(incoming.financeSubmissions)
+              ? incoming.financeSubmissions
+              : prev.financeSubmissions,
+            bottleReturns: Array.isArray(incoming.bottleReturns)
+              ? incoming.bottleReturns
+              : prev.bottleReturns,
+            dayLocks: Array.isArray(incoming.dayLocks) ? incoming.dayLocks : prev.dayLocks,
+            employees: Array.isArray(incoming.employees) ? incoming.employees : prev.employees,
+            loans: Array.isArray(incoming.loans) ? incoming.loans : prev.loans,
+            payrollRuns: Array.isArray(incoming.payrollRuns)
+              ? incoming.payrollRuns
+              : prev.payrollRuns,
+            transactions: cleanTx,
+            auditLogs: Array.isArray(incoming.auditLogs) ? incoming.auditLogs : prev.auditLogs,
+            jebenaBatches: Array.isArray(incoming.jebenaBatches)
+              ? incoming.jebenaBatches
+              : prev.jebenaBatches,
+            users:
+              Array.isArray(incoming.users) && incoming.users.length > 0
+                ? incoming.users
+                : prev.users,
+            rolePermissions: mergedRP,
+          };
+        });
+      } finally {
+        applyingRemotePollRef.current = false;
+      }
+    } catch {
+      // Non-fatal background poll
+    }
+  }, [getOpsSyncHeaders, setDb]);
+
+  // Persist ops state immediately on local change across BOTH Password and Google sessions
   useEffect(() => {
-    if (!authToken || !opsHydrated || firebaseUser) return;
+    const canSyncPassword = Boolean(authToken && opsHydrated && !firebaseUser);
+    const canSyncGoogle = Boolean(firebaseUser && workspaceReady);
+    if (!canSyncPassword && !canSyncGoogle) return;
+    if (!opsDirtyRef.current) return;
+
     saveLocalOpsCache(db);
-    if (authToken.startsWith('offline-')) return;
+    if (authToken?.startsWith('offline-')) {
+      opsDirtyRef.current = false;
+      return;
+    }
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
     }
-    saveTimerRef.current = window.setTimeout(() => {
+    const useReplaceAll = replaceAllPendingRef.current;
+    saveTimerRef.current = window.setTimeout(async () => {
+      const headers = await getOpsSyncHeaders();
+      if (!headers) return;
+      const safeSnapshot: HotelDatabase = {
+        ...dbRef.current,
+        users: dbRef.current.users.map(({ pinCode: _pin, ...rest }) => rest),
+      };
       fetch('/api/ops/state', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ state: db }),
-      }).catch(() => {
-        // Non-fatal background sync (local fallback cache remains updated)
-      });
-    }, 350);
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          state: safeSnapshot,
+          ...(useReplaceAll ? { replaceAll: true } : {}),
+        }),
+      })
+        .then((res) => {
+          if (res.ok) {
+            opsDirtyRef.current = false;
+            replaceAllPendingRef.current = false;
+          }
+        })
+        .catch(() => {
+          // Non-fatal background sync (local fallback cache remains updated)
+        });
+    }, 60);
 
     return () => {
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
       }
     };
-  }, [db, authToken, opsHydrated, firebaseUser]);
+  }, [db, authToken, opsHydrated, firebaseUser, workspaceReady, getOpsSyncHeaders]);
+
+  // Live background sync poll every 5s + on focus/visibility so Owner <-> Store <-> Cashier stay in sync
+  useEffect(() => {
+    const canPollPassword = Boolean(
+      authToken && !authToken.startsWith('offline-') && opsHydrated && !firebaseUser
+    );
+    const canPollGoogle = Boolean(firebaseUser && workspaceReady);
+    if (!canPollPassword && !canPollGoogle) return;
+
+    const timer = window.setInterval(() => {
+      void refreshWorkspaceState();
+    }, 5000);
+    const onFocus = () => {
+      void refreshWorkspaceState();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshWorkspaceState();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [authToken, opsHydrated, firebaseUser, workspaceReady, refreshWorkspaceState]);
 
   // Keep local fallback cache refreshed during active Firebase sessions for offline resilience
   useEffect(() => {
@@ -1399,13 +1693,14 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       db.inventory.length === 0 &&
       db.transactions.length === 0 &&
       db.barSales.length === 0 &&
-      db.kitchenBonos.length === 0
+      db.kitchenBonos.length === 0 &&
+      db.storePurchases.length === 0
     ) {
       return;
     }
     const timer = window.setTimeout(() => {
       saveLocalOpsCache(db);
-    }, 600);
+    }, 500);
     return () => window.clearTimeout(timer);
   }, [db, firebaseUser, workspaceReady]);
 
@@ -1429,12 +1724,17 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const latest = loadLocalOpsCache() || dbRef.current;
       fetch('/api/ops/state', {
         method: 'PUT',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({ state: latest }),
-      }).catch(() => {});
+      })
+        .then((res) => {
+          if (res.ok) opsDirtyRef.current = false;
+        })
+        .catch(() => {});
     };
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
@@ -1490,6 +1790,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         throw new Error('Auth API unavailable');
       }
       const u = data.user as ServerUserDto;
+      const mustChange = Boolean(data.requiresPasswordChange || u.mustChangePassword);
       const mappedUser: SystemUser = {
         id: u.id,
         username: u.username,
@@ -1498,6 +1799,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         email: u.email,
         phone: u.phone || '',
         role: u.role,
+        mustChangePassword: mustChange,
         ...(Array.isArray(u.customModules) ? { customModules: u.customModules } : {}),
         ...(u.customPermissions ? { customPermissions: u.customPermissions } : {}),
         active: u.active,
@@ -1505,8 +1807,10 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const serverRPs = Array.isArray(data.rolePermissions)
         ? (data.rolePermissions as RolePermissionConfig[])
         : undefined;
+      initialSessionPasswordRef.current = cleanPass;
       setAuthToken(data.token);
       setServerUser(mappedUser);
+      setRequiresPasswordChange(mustChange);
       setAuthRole(u.role);
       setAuthError(null);
       setTerminalSessionUserId(null);
@@ -1527,18 +1831,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       let offlineUser: SystemUser | null = null;
       let disabledMatch = false;
 
-      const defaultPriority: UserRole[] = [
-        'owner',
-        'manager',
-        'cashier',
-        'storekeeper',
-        'barman',
-        'kitchen',
-        'finance',
-        'audit',
-        'itadmin',
-        'waiter',
-      ];
+      const defaultPriority: UserRole[] = ['owner', 'manager'];
 
       if (cleanLower === 'hotel') {
         for (const rp of cachedRPs) {
@@ -1554,17 +1847,23 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               disabledMatch = true;
               continue;
             }
-            offlineUser = candidate ?? {
-              id: `usr-${rp.role === 'storekeeper' ? 'store' : rp.role}`,
-              username: rp.role,
-              name: rp.label,
-              amharicName: rp.amharicLabel,
-              email: `${rp.role}@sidamarediethotel.et`,
-              phone: '',
-              role: rp.role,
-              active: true,
-            };
-            break;
+            if (candidate) {
+              offlineUser = candidate;
+              break;
+            }
+            if (rp.role === 'owner' || rp.role === 'manager') {
+              offlineUser = {
+                id: `usr-${rp.role}`,
+                username: rp.role,
+                name: rp.label,
+                amharicName: rp.amharicLabel,
+                email: `${rp.role}@sidamarediethotel.et`,
+                phone: '',
+                role: rp.role,
+                active: true,
+              };
+              break;
+            }
           }
         }
         if (!offlineUser && !disabledMatch) {
@@ -1584,7 +1883,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               break;
             }
             offlineUser = candidate ?? {
-              id: `usr-${r === 'storekeeper' ? 'store' : r}`,
+              id: `usr-${r}`,
               username: r,
               name: rp?.label || r,
               amharicName: rp?.amharicLabel || r,
@@ -1597,21 +1896,10 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         }
       } else {
-        // Offline support for individual usernames/emails/role aliases
+        // Offline support for registered usernames/emails or Owner/Manager bootstrap
         const aliasToRole: Record<string, UserRole> = {
           owner: 'owner',
           manager: 'manager',
-          cashier: 'cashier',
-          storekeeper: 'storekeeper',
-          store: 'storekeeper',
-          barman: 'barman',
-          bar: 'barman',
-          kitchen: 'kitchen',
-          finance: 'finance',
-          audit: 'audit',
-          admin: 'audit',
-          itadmin: 'itadmin',
-          waiter: 'waiter',
         };
         const matchedUserRecord = cachedUsers.find(
           (cu) =>
@@ -1630,9 +1918,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               disabledMatch = true;
             } else if (matchedUserRecord && !matchedUserRecord.active) {
               disabledMatch = true;
-            } else {
-              offlineUser = matchedUserRecord ?? {
-                id: `usr-${mappedRole === 'storekeeper' ? 'store' : mappedRole}`,
+            } else if (matchedUserRecord) {
+              offlineUser = matchedUserRecord;
+            } else if (mappedRole === 'owner' || mappedRole === 'manager') {
+              offlineUser = {
+                id: `usr-${mappedRole}`,
                 username: mappedRole,
                 name: rp?.label || mappedRole,
                 amharicName: rp?.amharicLabel || mappedRole,
@@ -1654,9 +1944,17 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
       if (offlineUser) {
+        const offlineRP = cachedRPs.find((r) => r.role === offlineUser!.role);
+        const offlineNeedsPwd = Boolean(
+          offlineUser.mustChangePassword ||
+            cleanPass === UNIFIED_DEFAULT_PASSWORD ||
+            (!offlineRP?.passwordCustomized && !offlineRP?.passwordHash)
+        );
         const offlineToken = `offline-${offlineUser.id}-${Date.now()}`;
+        initialSessionPasswordRef.current = cleanPass;
         setAuthToken(offlineToken);
-        setServerUser(offlineUser);
+        setServerUser({ ...offlineUser, mustChangePassword: offlineNeedsPwd });
+        setRequiresPasswordChange(offlineNeedsPwd);
         setAuthRole(offlineUser.role);
         setAuthError(null);
         setTerminalSessionUserId(null);
@@ -1675,22 +1973,108 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const changePassword: HotelContextValue['changePassword'] = async (currentPassword, newPassword) => {
     if (!authToken) return { ok: false, error: 'Please sign in again before changing your password.' };
-    try {
-      const res = await fetch('/api/auth/change-password', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        body: JSON.stringify({ currentPassword, newPassword }),
-      });
-      const data = await res.json();
-      return res.ok ? { ok: true } : { ok: false, error: data.error || 'Unable to change password.' };
-    } catch {
-      return { ok: false, error: 'Unable to reach authentication server.' };
+    const cleanNew = newPassword.trim();
+    if (cleanNew.length < 4) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'አዲሱ የይለፍ ቃል ቢያንስ 4 ቁምፊ መሆን አለበት።'
+            : 'New password must be at least 4 characters.',
+      };
     }
+    if (cleanNew === UNIFIED_DEFAULT_PASSWORD) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? `እባክዎ ከመነሻው ፓስወርድ (${UNIFIED_DEFAULT_PASSWORD}) የተለየ የግል ፓስወርድ ይምረጡ።`
+            : `Please choose a personal password different from the default (${UNIFIED_DEFAULT_PASSWORD}).`,
+      };
+    }
+    const effectiveCurrent =
+      currentPassword.trim() || initialSessionPasswordRef.current || UNIFIED_DEFAULT_PASSWORD;
+
+    if (!authToken.startsWith('offline-')) {
+      try {
+        const res = await fetch('/api/auth/change-password', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            currentPassword: effectiveCurrent,
+            newPassword: cleanNew,
+            firstLoginSetup: requiresPasswordChange,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'Unable to change password.' };
+        }
+        initialSessionPasswordRef.current = null;
+        setRequiresPasswordChange(false);
+        const updatedServerUser: SystemUser | null = serverUser
+          ? { ...serverUser, mustChangePassword: false }
+          : null;
+        if (updatedServerUser) {
+          setServerUser(updatedServerUser);
+        }
+        const newVerifier = await hashPasswordSaltedSha256(cleanNew);
+        const cachedList = loadRolePermissionsCache();
+        const serverRPs = Array.isArray(data.rolePermissions)
+          ? (data.rolePermissions as RolePermissionConfig[])
+          : undefined;
+        let nextRolePerms = mergeRolePermissionLists(cachedList, serverRPs);
+        if (updatedServerUser) {
+          nextRolePerms = nextRolePerms.map((rp) =>
+            rp.role === updatedServerUser.role
+              ? { ...rp, passwordHash: newVerifier, passwordCustomized: true }
+              : rp
+          );
+        }
+        saveRolePermissionsCache(nextRolePerms);
+        setDb((prev) => ({
+          ...prev,
+          users: updatedServerUser
+            ? prev.users.map((u) =>
+                u.id === updatedServerUser.id ? { ...u, mustChangePassword: false } : u
+              )
+            : prev.users,
+          rolePermissions: nextRolePerms,
+        }));
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Unable to reach authentication server.' };
+      }
+    }
+
+    // Offline fallback update
+    const targetUser = serverUser ?? activeUser;
+    const cachedList = loadRolePermissionsCache();
+    const newVerifier = await hashPasswordSaltedSha256(cleanNew);
+    const nextRolePerms = cachedList.map((rp) =>
+      rp.role === targetUser.role
+        ? { ...rp, passwordHash: newVerifier, passwordCustomized: true }
+        : rp
+    );
+    saveRolePermissionsCache(nextRolePerms);
+    initialSessionPasswordRef.current = null;
+    setRequiresPasswordChange(false);
+    if (serverUser) {
+      setServerUser({ ...serverUser, mustChangePassword: false });
+    }
+    setDb((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === targetUser.id ? { ...u, mustChangePassword: false } : u
+      ),
+      rolePermissions: nextRolePerms,
+    }));
+    return { ok: true };
   };
 
   const signInWithGoogle: HotelContextValue['signInWithGoogle'] = async () => {
@@ -1746,6 +2130,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return { ok: false, error: data.error || 'Failed to configure admin password.' };
       }
       const u = data.user as ServerUserDto;
+      const mustChange = Boolean(data.requiresPasswordChange || u.mustChangePassword);
       const mappedUser: SystemUser = {
         id: u.id,
         username: u.username,
@@ -1754,11 +2139,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         email: u.email,
         phone: u.phone || '',
         role: u.role,
+        mustChangePassword: mustChange,
         active: u.active,
       };
       setNeedsAdminSetup(false);
       setAuthToken(data.token);
       setServerUser(mappedUser);
+      setRequiresPasswordChange(mustChange);
       setAuthRole(u.role);
       setAuthError(null);
       setTerminalSessionUserId(null);
@@ -1837,6 +2224,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 role: (data.role as UserRole) ?? 'cashier',
                 phone: String(data.phone ?? ''),
                 pinCode: data.pinCode ? String(data.pinCode) : undefined,
+                mustChangePassword:
+                  typeof data.mustChangePassword === 'boolean' ? data.mustChangePassword : undefined,
                 customModules: Array.isArray(data.customModules)
                   ? (data.customModules as AppModule[])
                   : undefined,
@@ -2307,6 +2696,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   typeof data.creditSettled === 'boolean' ? data.creditSettled : undefined,
                 cashierStatus:
                   (data.cashierStatus as BarSale['cashierStatus']) ?? 'Synced with Cashier',
+                handedOverToCashier:
+                  typeof data.handedOverToCashier === 'boolean'
+                    ? data.handedOverToCashier
+                    : undefined,
+                handedOverAt: data.handedOverAt ? String(data.handedOverAt) : undefined,
+                handedOverBy: data.handedOverBy ? String(data.handedOverBy) : undefined,
                 syncedBy: data.syncedBy ? String(data.syncedBy) : undefined,
                 syncedAt: data.syncedAt ? String(data.syncedAt) : undefined,
                 voided: typeof data.voided === 'boolean' ? data.voided : undefined,
@@ -2747,6 +3142,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   ]);
 
   const signOutUser = async () => {
+    initialSessionPasswordRef.current = null;
+    setRequiresPasswordChange(false);
     setAuthToken(null);
     setServerUser(null);
     setAuthError(null);
@@ -5201,6 +5598,88 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     return { ok: true };
+  };
+
+  const handoverBarBonosToCashier: HotelContextValue['handoverBarBonosToCashier'] = () => {
+    if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
+    const pending = db.barSales.filter(
+      (s) =>
+        !s.voided &&
+        s.cashierStatus !== 'Voided' &&
+        (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier' &&
+        !s.handedOverToCashier
+    );
+    if (pending.length === 0) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'ለማስረከብ የሚጠብቅ ያልተረከበ ቦኖ የለም።'
+            : 'No unsubmitted bonos collected from waiters waiting for handover.',
+      };
+    }
+    const lockedDate = pending.find((s) => isDateLocked(s.date))?.date;
+    if (lockedDate) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? `ቀኑ (${lockedDate}) በፋይናንስ ተቆልፏል።`
+            : `Date ${lockedDate} is locked after Finance handover. Ask Owner or Manager to unlock.`,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const pendingIds = new Set(pending.map((s) => s.id));
+    const totalAmount = round2(pending.reduce((sum, s) => sum + s.totalAmount, 0));
+    const count = pending.length;
+
+    const log = createAuditLog(
+      'Bar',
+      'UPDATE',
+      `Barman handed over ${count} collected bono(s) totaling ${totalAmount.toLocaleString()} ETB to Cashier; unsubmitted Bar balance reset to 0.00 ETB`
+    );
+
+    setDb((prev) => ({
+      ...prev,
+      barSales: prev.barSales.map((b) =>
+        pendingIds.has(b.id)
+          ? {
+              ...b,
+              handedOverToCashier: true,
+              handedOverAt: nowIso,
+              handedOverBy: activeUser.name,
+            }
+          : b
+      ),
+      auditLogs: [log, ...prev.auditLogs],
+    }));
+
+    if (workspaceOwnerUid) {
+      persistFirestore(
+        [
+          ...pending.map(
+            (s) =>
+              (
+                b: Parameters<typeof fsWriteBundle>[0][number] extends (x: infer B) => void
+                  ? B
+                  : never
+              ) =>
+                b.update(doc(firestoreDb, 'bar_sales', sanitizeId(s.id)), {
+                  handedOverToCashier: true,
+                  handedOverAt: nowIso,
+                  handedOverBy: activeUser.name,
+                  updatedAt: serverTimestamp(),
+                })
+          ),
+          (b) =>
+            b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
+        ],
+        `bar_sales/handover-${count}`
+      );
+    }
+
+    return { ok: true, count, totalAmount };
   };
 
   const voidBarSale: HotelContextValue['voidBarSale'] = ({ bonoId, reason }) => {
@@ -7746,6 +8225,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
+    const effectivePassword = (user.password || user.pinCode || UNIFIED_DEFAULT_PASSWORD).trim();
     const cleanEmail = normalizeEmail(user.email) || `${cleanUsername || newId}@sidamarediethotel.et`;
     const newUser: SystemUser = {
       id: newId,
@@ -7756,6 +8236,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       role: user.role,
       phone: user.phone,
       pinCode: user.pinCode,
+      mustChangePassword: effectivePassword === UNIFIED_DEFAULT_PASSWORD,
       ...(Array.isArray(user.customModules) && user.customModules.length > 0
         ? { customModules: user.customModules }
         : {}),
@@ -7894,6 +8375,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       phone: updates.phone !== undefined ? updates.phone : target.phone,
       role: updates.role !== undefined ? updates.role : target.role,
       pinCode: updates.pinCode !== undefined ? updates.pinCode : target.pinCode,
+      ...(updates.password
+        ? { mustChangePassword: updates.password.trim() === UNIFIED_DEFAULT_PASSWORD }
+        : updates.mustChangePassword !== undefined
+        ? { mustChangePassword: updates.mustChangePassword }
+        : {}),
       active: updates.active !== undefined ? updates.active : target.active,
       customModules: normalizedCustomModules,
       customPermissions:
@@ -7931,6 +8417,9 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (updates.phone !== undefined) firestoreUpdates.phone = updatedUser.phone;
       if (updates.role !== undefined) firestoreUpdates.role = updatedUser.role;
       if (updates.pinCode !== undefined) firestoreUpdates.pinCode = updatedUser.pinCode;
+      if (updates.password || updates.mustChangePassword !== undefined) {
+        firestoreUpdates.mustChangePassword = Boolean(updatedUser.mustChangePassword);
+      }
       if (updates.active !== undefined) firestoreUpdates.active = updatedUser.active;
       if (hasCustomModulesUpdate)
         firestoreUpdates.customModules = normalizedCustomModules ?? [];
@@ -8021,6 +8510,335 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     return { ok: true };
+  };
+
+  const onboardStaffMember: HotelContextValue['onboardStaffMember'] = async (payload) => {
+    if (!isAuthenticated) return { ok: false, error: 'Not authenticated.' };
+    if (!permissions.canManageUsers && !isAdminAccount) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'አዲስ ሰራተኛ መመዝገብ የሚችሉት ባለቤት ወይም ሥራ አስኪያጅ ብቻ ናቸው።'
+            : 'Only Owner or Manager can onboard new staff.',
+      };
+    }
+
+    const role = payload.role;
+    if (activeUser.role !== 'owner' && (role === 'owner' || role === 'itadmin')) {
+      return { ok: false, error: 'Only the Owner can create Owner or System Admin accounts.' };
+    }
+
+    const cleanName = payload.name.trim();
+    if (!cleanName) {
+      return {
+        ok: false,
+        error: prefs.language === 'am' ? 'ሙሉ ስም ያስፈልጋል።' : 'Staff full name is required.',
+      };
+    }
+
+    const cleanUsername = payload.username
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]/g, '')
+      .slice(0, 60);
+    if (cleanUsername.length < 2) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'Username ቢያንስ 2 ፊደል ወይም ቁጥር መሆን አለበት።'
+            : 'Username must be at least 2 characters (letters/numbers).',
+      };
+    }
+    if (db.users.some((u) => (u.username ?? '').trim().toLowerCase() === cleanUsername)) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? `Username "${cleanUsername}" ቀደም ብሎ ተይዟል። ሌላ ይምረጡ።`
+            : `Username "${cleanUsername}" is already taken. Please choose a unique username.`,
+      };
+    }
+
+    const effectivePassword = (payload.password?.trim() || UNIFIED_DEFAULT_PASSWORD).slice(0, 128);
+    if (effectivePassword.length < 4) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'የይለፍ ቃል ቢያንስ 4 ቁምፊ መሆን አለበት።'
+            : 'Initial password must be at least 4 characters.',
+      };
+    }
+
+    const cleanPin = payload.pinCode?.trim() || '';
+    if (cleanPin && !/^\d{4,6}$/.test(cleanPin)) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'PIN ከ4 እስከ 6 አሃዝ (ቁጥር ብቻ) መሆን አለበት።'
+            : 'Staff PIN must be 4 to 6 digits.',
+      };
+    }
+
+    const nowToken = Date.now().toString(36);
+    const newUserId = sanitizeId(`usr-${nowToken}`);
+    const newEmpId = sanitizeId(`emp-${nowToken}`);
+    const cleanPhone = payload.phone?.trim() || '+251 916 000 000';
+    const cleanEmail =
+      normalizeEmail(payload.email ?? '') ||
+      `${cleanUsername}-${nowToken}@sidamarediethotel.et`;
+    const cleanAmharicName = payload.amharicName?.trim() || cleanName;
+
+    const apiHeaders = await getAdminApiHeaders();
+    if (apiHeaders) {
+      try {
+        const res = await fetch('/api/auth/users', {
+          method: 'POST',
+          credentials: 'include',
+          headers: apiHeaders,
+          body: JSON.stringify({
+            id: newUserId,
+            username: cleanUsername,
+            password: effectivePassword,
+            ...(cleanPin ? { pinCode: cleanPin } : {}),
+            name: cleanName,
+            amharicName: cleanAmharicName,
+            email: cleanEmail,
+            phone: cleanPhone,
+            role,
+            active: true,
+            ...(Array.isArray(payload.customModules) && payload.customModules.length > 0
+              ? { customModules: payload.customModules }
+              : {}),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (authToken && !authToken.startsWith('offline-')) {
+            return { ok: false, error: data.error || 'Failed to register staff credentials.' };
+          }
+          console.warn('Server staff onboarding deferred in Google session:', data.error || res.status);
+        }
+      } catch {
+        if (authToken && !authToken.startsWith('offline-')) {
+          return { ok: false, error: 'Server error while onboarding staff.' };
+        }
+      }
+    }
+
+    const newUser: SystemUser = {
+      id: newUserId,
+      username: cleanUsername,
+      name: cleanName,
+      amharicName: cleanAmharicName,
+      email: cleanEmail,
+      role,
+      phone: cleanPhone,
+      ...(cleanPin ? { pinCode: cleanPin } : {}),
+      mustChangePassword: effectivePassword === UNIFIED_DEFAULT_PASSWORD,
+      ...(Array.isArray(payload.customModules) && payload.customModules.length > 0
+        ? { customModules: payload.customModules }
+        : {}),
+      active: true,
+    };
+
+    const roleToHrMap: Record<
+      UserRole,
+      { roleTitle: string; department: Employee['department'] }
+    > = {
+      owner: { roleTitle: 'Owner', department: 'Management' },
+      manager: { roleTitle: 'Hotel Manager', department: 'Management' },
+      cashier: { roleTitle: 'Cashier', department: 'Finance & Store' },
+      storekeeper: { roleTitle: 'Storekeeper', department: 'Finance & Store' },
+      barman: { roleTitle: 'Barman', department: 'Bar & Restaurant' },
+      kitchen: { roleTitle: 'Cook', department: 'Kitchen' },
+      finance: { roleTitle: 'Finance Officer', department: 'Finance & Store' },
+      waiter: { roleTitle: 'Waiter', department: 'Bar & Restaurant' },
+      audit: { roleTitle: 'Administrator', department: 'Management' },
+      itadmin: { roleTitle: 'Administrator', department: 'Management' },
+    };
+
+    const maxCodeNum = db.employees.reduce((max, emp) => {
+      const m = /^SRH-(\d+)$/i.exec(emp.employeeCode.trim());
+      return m ? Math.max(max, Number(m[1]) || 0) : max;
+    }, 0);
+    const nextEmpCode = `SRH-${String(maxCodeNum + 1).padStart(3, '0')}`;
+    const basicSalary = Math.max(0, Number(payload.basicSalary) || 0);
+    const hrMeta = roleToHrMap[role];
+
+    const newEmployee: Employee = {
+      id: newEmpId,
+      employeeCode: nextEmpCode,
+      name: cleanName,
+      amharicName: cleanAmharicName,
+      roleTitle: hrMeta.roleTitle,
+      department: hrMeta.department,
+      basicSalary,
+      transportAllowance: basicSalary > 0 ? 600 : 0,
+      positionAllowance: 0,
+      bankOrTelebirr:
+        payload.bankOrTelebirr?.trim() ||
+        (cleanPhone !== '+251 916 000 000' ? `Telebirr ${cleanPhone}` : 'Cash / Telebirr'),
+      hireDate: getTodayISO(),
+      status: 'Active',
+    };
+
+    const log = createAuditLog(
+      'System',
+      'CREATE',
+      `Onboarded ${cleanName} (@${cleanUsername}) as ${ROLE_DISPLAY_META[role].label} (${nextEmpCode})`
+    );
+
+    setDb((prev) => ({
+      ...prev,
+      users: [...prev.users, newUser],
+      employees: [newEmployee, ...prev.employees],
+      auditLogs: [log, ...prev.auditLogs],
+      staffPurgedV3: true,
+    }));
+
+    if (firebaseUser && workspaceOwnerUid) {
+      runAsyncFirestore(
+        fsWriteBundle(
+          [
+            (b) =>
+              b.set(
+                doc(firestoreDb, 'system_users', newUser.id),
+                toSystemUserPayload(newUser, workspaceOwnerUid, true)
+              ),
+            (b) =>
+              b.set(
+                doc(firestoreDb, 'employees', newEmployee.id),
+                toEmployeePayload(newEmployee, workspaceOwnerUid, true)
+              ),
+            (b) =>
+              b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
+          ],
+          `onboard-staff/${newUser.id}`
+        ).then(() =>
+          isValidEmailFormat(newUser.email) && !newUser.email.endsWith('@sidamarediethotel.et')
+            ? syncUserGrantToFirestore(newUser, workspaceOwnerUid, firebaseUser.uid)
+            : undefined
+        )
+      );
+    }
+
+    return {
+      ok: true,
+      user: newUser,
+      employee: newEmployee,
+      initialPassword: effectivePassword,
+    };
+  };
+
+  const purgeNonOwnerStaff: HotelContextValue['purgeNonOwnerStaff'] = async () => {
+    if (!isAuthenticated) return { ok: false, error: 'Not authenticated.', removedCount: 0 };
+    if (activeUser.role !== 'owner' && activeUser.role !== 'manager') {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'ሁሉንም ሰራተኞች ማጽዳት የሚችሉት ባለቤት ወይም ሥራ አስኪያጅ ብቻ ናቸው።'
+            : 'Only Owner or Manager can purge non-Owner/Manager staff accounts.',
+        removedCount: 0,
+      };
+    }
+
+    let removedCount = db.users.filter((u) => u.role !== 'owner' && u.role !== 'manager').length;
+    const apiHeaders = await getAdminApiHeaders();
+    if (apiHeaders) {
+      try {
+        const res = await fetch('/api/auth/purge-staff', {
+          method: 'POST',
+          credentials: 'include',
+          headers: apiHeaders,
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          removedCount?: number;
+        };
+        if (!res.ok) {
+          if (authToken && !authToken.startsWith('offline-')) {
+            return {
+              ok: false,
+              error: data.error || 'Failed to purge non-Owner/Manager staff.',
+              removedCount: 0,
+            };
+          }
+        } else if (typeof data.removedCount === 'number') {
+          removedCount = data.removedCount;
+        }
+      } catch {
+        if (authToken && !authToken.startsWith('offline-')) {
+          return { ok: false, error: 'Server error while purging staff.', removedCount: 0 };
+        }
+      }
+    }
+
+    const keptEmployees = db.employees.filter((emp) => {
+      const title = String(emp.roleTitle || '').trim().toLowerCase();
+      return emp.id === 'emp-samuel' || title === 'owner' || title === 'hotel manager' || title === 'manager';
+    });
+    const keptEmpIds = new Set(keptEmployees.map((e) => e.id));
+    const keptLoans = db.loans.filter(
+      (l) => l.id !== 'loan-seed-1' && keptEmpIds.has(l.employeeId)
+    );
+    const keptPayrollRuns = db.payrollRuns.filter(
+      (pr) =>
+        pr.id !== 'pay-seed-1' &&
+        !pr.lines.some((line) => line.employeeId && !keptEmpIds.has(line.employeeId))
+    );
+
+    const resetRolePerms = loadRolePermissionsCache().map((rp) => {
+      if (rp.role === 'owner' || rp.role === 'manager') return rp;
+      return {
+        ...rp,
+        passwordCustomized: false,
+        passwordHash: undefined,
+        updatedAt: undefined,
+        updatedBy: undefined,
+      };
+    });
+    saveRolePermissionsCache(resetRolePerms);
+    const sanitizedRPs = resetRolePerms.map(({ passwordHash: _ph, ...rest }) => rest);
+
+    const log = createAuditLog(
+      'System',
+      'DELETE',
+      `Purged ${removedCount} non-Owner/Manager staff accounts to start clean staff onboarding`
+    );
+
+    replaceAllPendingRef.current = true;
+    setDb((prev) => ({
+      ...prev,
+      staffPurgedV3: true,
+      users: prev.users.filter((u) => u.role === 'owner' || u.role === 'manager'),
+      employees: keptEmployees,
+      loans: keptLoans,
+      payrollRuns: keptPayrollRuns,
+      rolePermissions: sanitizedRPs,
+      auditLogs: [log, ...prev.auditLogs],
+    }));
+
+    if (firebaseUser && workspaceOwnerUid) {
+      await purgeNonOwnerStaffFromFirestore(workspaceOwnerUid);
+      runAsyncFirestore(
+        updateDoc(doc(firestoreDb, 'hotel_meta', getMetaDocId()), {
+          staffPurgedV3: true,
+          updatedAt: serverTimestamp(),
+        }).then(() =>
+          fsWriteBundle(
+            [(b) => b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid))],
+            `audit_logs/${log.id}`
+          )
+        )
+      );
+    }
+
+    return { ok: true, removedCount };
   };
 
   const updateUserRole: HotelContextValue['updateUserRole'] = (id, role) => {
@@ -8203,7 +9021,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     let updatedRoleUser: SystemUser | null = null;
     let nextUsersList: SystemUser[] = db.users;
-    if (resetToDefault || cleanRoleUsername || !primaryExistingUser) {
+    const allowRoleBootstrapUser = role === 'owner' || role === 'manager';
+    if (resetToDefault || cleanRoleUsername || trimmedPwd || (!primaryExistingUser && allowRoleBootstrapUser)) {
       if (primaryExistingUser) {
         let updatedFirst = false;
         nextUsersList = db.users.map((u) => {
@@ -8212,16 +9031,19 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             updatedRoleUser = {
               ...u,
               username: targetUsername,
-              ...(resetToDefault ? { active: true } : {}),
+              ...(resetToDefault ? { active: true, mustChangePassword: true } : {}),
+              ...(trimmedPwd
+                ? { mustChangePassword: trimmedPwd === UNIFIED_DEFAULT_PASSWORD }
+                : {}),
             };
             return updatedRoleUser;
           }
           return u;
         });
-      } else {
+      } else if (allowRoleBootstrapUser) {
         const meta = ROLE_DISPLAY_META[role];
         updatedRoleUser = {
-          id: `usr-${role === 'storekeeper' ? 'store' : role}`,
+          id: `usr-${role}`,
           username: targetUsername,
           name: meta.label,
           amharicName: meta.amharicLabel,
@@ -8231,6 +9053,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               : `${targetUsername}@sidamarediethotel.et`,
           phone: '+251 916 821 004',
           role,
+          mustChangePassword: resetToDefault || !trimmedPwd || trimmedPwd === UNIFIED_DEFAULT_PASSWORD,
           active: true,
         };
         nextUsersList = [...db.users, updatedRoleUser];
@@ -8321,6 +9144,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       catalogHydrated: true,
       auditLogs: [log, ...(backup.auditLogs ?? [])],
     };
+    replaceAllPendingRef.current = true;
     setDb(nextDb);
     if (firebaseUser && workspaceOwnerUid) {
       runAsyncFirestore(seedDatabaseToFirestore(nextDb, workspaceOwnerUid, firebaseUser.uid, true));
@@ -8329,6 +9153,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const wipeTestData: HotelContextValue['wipeTestData'] = async (scope) => {
     if (!isAuthenticated) return { deletedDocs: 0 };
+    replaceAllPendingRef.current = true;
     let deletedDocs = 0;
 
     if (firebaseUser && workspaceOwnerUid) {
@@ -8475,6 +9300,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         firebaseUser,
         authToken,
         isPasswordSession,
+        requiresPasswordChange,
         needsAdminSetup,
         authReady,
         workspaceLoading: Boolean(
@@ -8483,6 +9309,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ),
         authError,
         retryWorkspaceConnection,
+        refreshWorkspaceState,
   loginWithPassword,
   changePassword,
   signInWithGoogle,
@@ -8537,6 +9364,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         confirmRequisitionReceipt,
         recordBarSale,
         syncBarBonoCashier,
+        handoverBarBonosToCashier,
         voidBarSale,
         recordKitchenBono,
         syncKitchenBonoCashier,
@@ -8573,6 +9401,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addSystemUser,
         updateSystemUser,
         deleteSystemUser,
+        onboardStaffMember,
+        purgeNonOwnerStaff,
         updateUserRole,
         saveRolePermissionConfig,
         restoreBackup,

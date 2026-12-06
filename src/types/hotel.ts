@@ -24,6 +24,7 @@ export interface SystemUser {
   phone: string;
   pinCode?: string;
   active: boolean;
+  mustChangePassword?: boolean;
   customModules?: AppModule[];
   customPermissions?: Partial<Record<PermissionCapabilityKey, boolean>>;
 }
@@ -225,6 +226,9 @@ export interface BarSale {
   creditParty?: string;
   creditSettled?: boolean;
   cashierStatus?: 'Pending Cashier' | 'Synced with Cashier' | 'Voided';
+  handedOverToCashier?: boolean;
+  handedOverAt?: string;
+  handedOverBy?: string;
   syncedBy?: string;
   syncedAt?: string;
   voided?: boolean;
@@ -696,6 +700,7 @@ export interface AuditLogEntry {
 
 export interface HotelDatabase {
   catalogHydrated?: boolean;
+  staffPurgedV3?: boolean;
   users: SystemUser[];
   tables: DiningTable[];
   menuItems: MenuItem[];

@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { AuditModule } from './components/audit/AuditModule';
-import { AuthGate } from './components/auth/AuthGate';
+import { AuthGate, ForcePersonalPasswordScreen } from './components/auth/AuthGate';
 import { BarModule } from './components/bar/BarModule';
 import { CashierModule } from './components/cashier/CashierModule';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { PwaInstallPrompt } from './components/common/PwaInstallPrompt';
 import { FinanceModule } from './components/finance/FinanceModule';
 import { KitchenModule } from './components/kitchen/KitchenModule';
 import { AppShell } from './components/layout/AppShell';
 import { PublicQrMenu } from './components/menu/PublicQrMenu';
-import { PwaInstallPrompt } from './components/common/PwaInstallPrompt';
 import { OwnerManagerModule } from './components/owner/OwnerManagerModule';
 import { StoreModule } from './components/store/StoreModule';
 import { HotelProvider, useHotel } from './context/HotelContext';
@@ -39,7 +38,6 @@ const ActiveModuleView: React.FC = () => {
     case 'finance':
       return <FinanceModule />;
     case 'audit':
-      return <AuditModule />;
     default:
       return <OwnerManagerModule />;
   }
@@ -50,14 +48,17 @@ const AuthenticatedApp: React.FC = () => {
     authReady,
     firebaseUser,
     isPasswordSession,
+    requiresPasswordChange,
     needsAdminSetup,
     workspaceLoading,
     authError,
     retryWorkspaceConnection,
     loginWithPassword,
+    changePassword,
     signInWithGoogle,
     setupAdminPassword,
     signOutUser,
+    activeUser,
     language,
     setLanguage,
   } = useHotel();
@@ -123,6 +124,18 @@ const AuthenticatedApp: React.FC = () => {
         onGoogleSignIn={signInWithGoogle}
         onSetupAdmin={setupAdminPassword}
         onOpenPublicMenu={openPublicMenu}
+      />
+    );
+  }
+
+  if (isPasswordSession && requiresPasswordChange) {
+    return (
+      <ForcePersonalPasswordScreen
+        language={language}
+        onToggleLanguage={() => setLanguage(language === 'en' ? 'am' : 'en')}
+        activeUser={activeUser}
+        onSavePersonalPassword={changePassword}
+        onSignOut={signOutUser}
       />
     );
   }

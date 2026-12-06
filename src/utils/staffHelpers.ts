@@ -21,17 +21,39 @@ export interface ActiveWaiterOption {
 
 export const HIGH_VALUE_BONO_THRESHOLD = 200;
 
+export const UNIFIED_DEFAULT_PASSWORD = '1234';
+
+export const ACTIVE_UI_ROLES: UserRole[] = [
+  'owner',
+  'manager',
+  'cashier',
+  'storekeeper',
+  'barman',
+  'kitchen',
+  'finance',
+  'waiter',
+];
+
+export const ACTIVE_APP_MODULES: AppModule[] = [
+  'owner_manager',
+  'cashier',
+  'store',
+  'bar',
+  'kitchen',
+  'finance',
+];
+
 export const DEFAULT_ROLE_PASSWORDS: Record<UserRole, string> = {
-  owner: 'owner123',
-  manager: 'manager123',
-  cashier: 'cashier123',
-  storekeeper: 'store123',
-  barman: 'bar123',
-  kitchen: 'kitchen123',
-  finance: 'finance123',
-  audit: 'admin123',
-  itadmin: 'admin123',
-  waiter: 'waiter123',
+  owner: '1234',
+  manager: '1234',
+  cashier: '1234',
+  storekeeper: '1234',
+  barman: '1234',
+  kitchen: '1234',
+  finance: '1234',
+  audit: '1234',
+  itadmin: '1234',
+  waiter: '1234',
 };
 
 export const DEFAULT_ROLE_USERNAMES: Record<UserRole, string> = {
@@ -87,14 +109,14 @@ export const ROLE_DISPLAY_META: Record<
     defaultModules: ['finance'],
   },
   audit: {
-    label: 'Administration / Audit',
-    amharicLabel: 'አድሚኒስትሬሽን / ኦዲት',
-    defaultModules: ['audit'],
+    label: 'Owner / Management (Legacy Audit)',
+    amharicLabel: 'ባለቤት / አስተዳደር',
+    defaultModules: ['owner_manager'],
   },
   itadmin: {
-    label: 'System Admin',
-    amharicLabel: 'ሲስተም አድሚን',
-    defaultModules: ['audit'],
+    label: 'Owner / Management (Legacy Admin)',
+    amharicLabel: 'ባለቤት / አስተዳደር',
+    defaultModules: ['owner_manager'],
   },
   waiter: {
     label: 'Waiter',
@@ -332,7 +354,7 @@ export function buildDefaultRolePermissionConfigs(): RolePermissionConfig[] {
     role,
     label: ROLE_DISPLAY_META[role].label,
     amharicLabel: ROLE_DISPLAY_META[role].amharicLabel,
-    active: true,
+    active: role !== 'audit' && role !== 'itadmin',
     modules: [...ROLE_DISPLAY_META[role].defaultModules],
     capabilities: { ...ROLE_PERMISSION_DEFAULTS[role] },
     passwordCustomized: false,
@@ -350,14 +372,18 @@ export function resolveEffectivePermissions(
     ...(user.customPermissions ?? {}),
   };
 
-  let modules: AppModule[];
+  let rawModules: AppModule[];
   if (Array.isArray(user.customModules) && user.customModules.length > 0) {
-    modules = [...user.customModules];
+    rawModules = [...user.customModules];
   } else if (roleConfig && Array.isArray(roleConfig.modules) && roleConfig.modules.length > 0) {
-    modules = [...roleConfig.modules];
+    rawModules = [...roleConfig.modules];
   } else {
-    modules = [...ROLE_DISPLAY_META[user.role].defaultModules];
+    rawModules = [...ROLE_DISPLAY_META[user.role].defaultModules];
   }
+
+  const modules = Array.from(
+    new Set<AppModule>(rawModules.map((m) => (m === 'audit' ? 'owner_manager' : m)))
+  );
 
   return {
     modules,

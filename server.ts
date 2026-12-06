@@ -70,6 +70,7 @@ interface StoredAuthUser {
   phone: string;
   role: ServerRole;
   active: boolean;
+  mustChangePassword?: boolean;
   passwordHash: string;
   pinCode?: string;
   customModules?: ServerModule[];
@@ -130,17 +131,30 @@ const VALID_MODULES = new Set<ServerModule>([
   'audit',
 ]);
 
+const ACTIVE_LOGIN_ROLES: ServerRole[] = [
+  'owner',
+  'manager',
+  'cashier',
+  'storekeeper',
+  'barman',
+  'kitchen',
+  'finance',
+  'waiter',
+];
+
+const BOOTSTRAP_LOGIN_ROLES: ServerRole[] = ['owner', 'manager'];
+
 const SERVER_DEFAULT_ROLE_PASSWORDS: Record<ServerRole, string> = {
-  owner: 'owner123',
-  manager: 'manager123',
-  cashier: 'cashier123',
-  storekeeper: 'store123',
-  barman: 'bar123',
-  kitchen: 'kitchen123',
-  finance: 'finance123',
-  audit: 'admin123',
-  itadmin: 'admin123',
-  waiter: 'waiter123',
+  owner: '1234',
+  manager: '1234',
+  cashier: '1234',
+  storekeeper: '1234',
+  barman: '1234',
+  kitchen: '1234',
+  finance: '1234',
+  audit: '1234',
+  itadmin: '1234',
+  waiter: '1234',
 };
 
 const DEFAULT_ROLE_META: Record<
@@ -366,12 +380,12 @@ const DEFAULT_ROLE_META: Record<
     },
   },
   audit: {
-    label: 'Administration / Audit',
-    amharicLabel: 'አድሚኒስትሬሽን / ኦዲት',
+    label: 'Owner / Management (Legacy Audit)',
+    amharicLabel: 'ባለቤት / አስተዳደር',
     defaultUsername: 'audit',
     defaultName: 'Administration',
-    defaultAmharicName: 'አድሚንስትሬሽን',
-    modules: ['audit'],
+    defaultAmharicName: 'ባለቤት / አስተዳደር',
+    modules: ['owner_manager'],
     capabilities: {
       canManageUsers: true,
       canCleanTestData: false,
@@ -396,12 +410,12 @@ const DEFAULT_ROLE_META: Record<
     },
   },
   itadmin: {
-    label: 'System Admin',
-    amharicLabel: 'ሲስተም አድሚን',
+    label: 'Owner / Management (Legacy Admin)',
+    amharicLabel: 'ባለቤት / አስተዳደር',
     defaultUsername: 'itadmin',
     defaultName: 'System Admin',
-    defaultAmharicName: 'ሲስተም አድሚን',
-    modules: ['audit'],
+    defaultAmharicName: 'ባለቤት / አስተዳደር',
+    modules: ['owner_manager'],
     capabilities: {
       canManageUsers: true,
       canCleanTestData: false,
@@ -502,13 +516,28 @@ function saveAuthStore(store: AuthStore): void {
   fs.writeFileSync(AUTH_FILE, JSON.stringify(store, null, 2), { mode: 0o600 });
 }
 
+function normalizeModulesList(rawModules: unknown, fallback: ServerModule[]): ServerModule[] {
+  if (!Array.isArray(rawModules)) return [...fallback];
+  const out: ServerModule[] = [];
+  const seen = new Set<ServerModule>();
+  for (const m of rawModules) {
+    if (typeof m !== 'string') continue;
+    const mapped = (m === 'audit' ? 'owner_manager' : m) as ServerModule;
+    if (VALID_MODULES.has(mapped) && !seen.has(mapped)) {
+      seen.add(mapped);
+      out.push(mapped);
+    }
+  }
+  return out.length > 0 ? out : [...fallback];
+}
+
 function defaultRolePermissionsList(): StoredRolePermission[] {
   return (Object.keys(DEFAULT_ROLE_META) as ServerRole[]).map((role) => ({
     id: role,
     role,
     label: DEFAULT_ROLE_META[role].label,
     amharicLabel: DEFAULT_ROLE_META[role].amharicLabel,
-    active: true,
+    active: role !== 'audit' && role !== 'itadmin',
     modules: [...DEFAULT_ROLE_META[role].modules],
     capabilities: { ...DEFAULT_ROLE_META[role].capabilities },
     passwordCustomized: false,
@@ -529,13 +558,11 @@ function loadRolePermissionsStore(): StoredRolePermission[] {
     return defaults.map((def) => {
       const saved = byRole.get(def.role);
       if (!saved) return def;
-      const cleanModules = Array.isArray(saved.modules)
-        ? saved.modules.filter((m): m is ServerModule => VALID_MODULES.has(m))
-        : def.modules;
+      const cleanModules = normalizeModulesList(saved.modules, def.modules);
       return {
         ...def,
-        active: typeof saved.active === 'boolean' ? saved.active : true,
-        modules: cleanModules.length > 0 ? cleanModules : def.modules,
+        active: typeof saved.active === 'boolean' ? saved.active : def.active,
+        modules: cleanModules,
         capabilities: {
           ...def.capabilities,
           ...(saved.capabilities && typeof saved.capabilities === 'object' ? saved.capabilities : {}),
@@ -571,7 +598,10 @@ function sanitizeRolePermissionDto(rp: StoredRolePermission) {
   };
 }
 
-function sanitizePublicUser(u: StoredAuthUser) {
+function sanitizePublicUser(u: StoredAuthUser, overrideMustChange?: boolean) {
+  const customMods = Array.isArray(u.customModules)
+    ? normalizeModulesList(u.customModules, DEFAULT_ROLE_META[u.role]?.modules ?? ['owner_manager'])
+    : undefined;
   return {
     id: u.id,
     username: u.username,
@@ -581,7 +611,9 @@ function sanitizePublicUser(u: StoredAuthUser) {
     phone: u.phone,
     role: u.role,
     active: u.active,
-    ...(Array.isArray(u.customModules) ? { customModules: u.customModules } : {}),
+    mustChangePassword:
+      overrideMustChange !== undefined ? overrideMustChange : Boolean(u.mustChangePassword),
+    ...(customMods ? { customModules: customMods } : {}),
     ...(u.customPermissions ? { customPermissions: u.customPermissions } : {}),
     createdAt: u.createdAt,
     updatedAt: u.updatedAt,
@@ -1123,6 +1155,65 @@ async function createApp() {
     });
   });
 
+  app.get('/api/auth/login-options', (_req, res) => {
+    const store = loadAuthStore();
+    const rolePerms = loadRolePermissionsStore();
+    const rolePermMap = new Map(rolePerms.map((rp) => [rp.role, rp]));
+
+    const activeUsers = store.users.filter((u) => {
+      if (!u.active) return false;
+      if (u.role === 'audit' || u.role === 'itadmin') return false;
+      const rp = rolePermMap.get(u.role);
+      return rp ? rp.active !== false : true;
+    });
+
+    const rolesWithUsers = new Set(activeUsers.map((u) => u.role));
+    const options = activeUsers.map((u) => {
+      const meta = DEFAULT_ROLE_META[u.role];
+      const rp = rolePermMap.get(u.role);
+      const needsChange =
+        Boolean(u.mustChangePassword) ||
+        (!rp?.passwordCustomized && u.mustChangePassword !== false);
+      return {
+        id: u.id,
+        username: u.username,
+        name: u.name,
+        amharicName: u.amharicName || u.name,
+        role: u.role,
+        roleLabel: rp?.label || meta.label,
+        roleAmharicLabel: rp?.amharicLabel || meta.amharicLabel,
+        requiresPasswordChange: needsChange,
+      };
+    });
+
+    for (const r of BOOTSTRAP_LOGIN_ROLES) {
+      if (rolesWithUsers.has(r)) continue;
+      const rp = rolePermMap.get(r);
+      if (rp && rp.active === false) continue;
+      const meta = DEFAULT_ROLE_META[r];
+      options.push({
+        id: `usr-${r}`,
+        username: meta.defaultUsername,
+        name: meta.defaultName,
+        amharicName: meta.defaultAmharicName,
+        role: r,
+        roleLabel: rp?.label || meta.label,
+        roleAmharicLabel: rp?.amharicLabel || meta.amharicLabel,
+        requiresPasswordChange: !rp?.passwordCustomized,
+      });
+    }
+
+    const roleOrder = new Map(ACTIVE_LOGIN_ROLES.map((r, i) => [r, i]));
+    options.sort((a, b) => {
+      const ra = roleOrder.get(a.role) ?? 99;
+      const rb = roleOrder.get(b.role) ?? 99;
+      if (ra !== rb) return ra - rb;
+      return a.name.localeCompare(b.name);
+    });
+
+    res.json({ options });
+  });
+
   app.post('/api/auth/setup-admin', (req, res) => {
     const store = loadAuthStore();
     const envPass = getEnvAdminPassword();
@@ -1131,7 +1222,7 @@ async function createApp() {
       return;
     }
 
-    const username = normalizeUsername(req.body?.username || 'admin') || 'admin';
+    const username = normalizeUsername(req.body?.username || 'owner') || 'owner';
     const password = String(req.body?.password ?? '');
     const fullName = String(req.body?.name ?? 'System Administrator').trim() || 'System Administrator';
     const amharicName = String(req.body?.amharicName ?? 'የስርዓት አስተዳዳሪ').trim() || 'የስርዓት አስተዳዳሪ';
@@ -1157,6 +1248,7 @@ async function createApp() {
       phone: '+251 916 821 004',
       role: 'owner',
       active: true,
+      mustChangePassword: password.trim() === '1234',
       passwordHash: hashPassword(password),
       createdAt: now,
       updatedAt: now,
@@ -1165,112 +1257,21 @@ async function createApp() {
     const users: StoredAuthUser[] = [adminUser];
 
     if (createStarterStaff) {
-      const starterProfiles: Array<
-        Omit<StoredAuthUser, 'passwordHash' | 'createdAt' | 'updatedAt'> & { defaultPass: string }
-      > = [
-        {
-          id: 'usr-manager',
-          username: 'manager',
-          name: 'Ato Samuel Tadesse',
-          amharicName: 'አቶ ሳሙኤል ታደሰ',
-          email: 'samuel.manager@sidamarediethotel.et',
-          phone: '+251 916 540 211',
-          role: 'manager',
-          active: true,
-          defaultPass: 'manager123',
-        },
-        {
-          id: 'usr-store',
-          username: 'storekeeper',
-          name: 'Ato Dawit Lemma',
-          amharicName: 'አቶ ዳዊት ለማ (ስቶር ኪፐር)',
-          email: 'dawit.store@sidamarediethotel.et',
-          phone: '+251 922 730 118',
-          role: 'storekeeper',
-          active: true,
-          defaultPass: 'store123',
-        },
-        {
-          id: 'usr-cashier',
-          username: 'cashier',
-          name: 'Selamawit Girma',
-          amharicName: 'ሰላማዊት ግርማ (ገንዘብ ተቀባይ)',
-          email: 'selam.cashier@sidamarediethotel.et',
-          phone: '+251 913 604 892',
-          role: 'cashier',
-          active: true,
-          defaultPass: 'cashier123',
-        },
-        {
-          id: 'usr-waiter',
-          username: 'waiter',
-          name: 'Abebe Kebede',
-          amharicName: 'አበበ ከበደ (አስተናጋጅ)',
-          email: 'abebe.waiter@sidamarediethotel.et',
-          phone: '+251 916 320 441',
-          role: 'waiter',
-          active: true,
-          defaultPass: staffPassword.trim() || 'waiter123',
-        },
-        {
-          id: 'usr-kitchen',
-          username: 'kitchen',
-          name: 'Chef Tigist Hailu',
-          amharicName: 'ሼፍ ትግስት ኃይሉ (ወጥ ቤት)',
-          email: 'tigist.kitchen@sidamarediethotel.et',
-          phone: '+251 911 459 320',
-          role: 'kitchen',
-          active: true,
-          defaultPass: 'kitchen123',
-        },
-        {
-          id: 'usr-finance',
-          username: 'finance',
-          name: 'W/ro Tigist Alemu',
-          amharicName: 'ወ/ሮ ትግስት አለሙ (ፋይናንስ)',
-          email: 'tigist.finance@sidamarediethotel.et',
-          phone: '+251 911 459 321',
-          role: 'finance',
-          active: true,
-          defaultPass: 'finance123',
-        },
-        {
-          id: 'usr-barman',
-          username: 'barman',
-          name: 'Bereket Shiferaw',
-          amharicName: 'በረከት ሽፈራው (ባር ማን)',
-          email: 'bereket.bar@sidamarediethotel.et',
-          phone: '+251 918 440 219',
-          role: 'barman',
-          active: true,
-          defaultPass: 'bar123',
-        },
-        {
-          id: 'usr-audit',
-          username: 'audit',
-          name: 'Administration',
-          amharicName: 'አድሚንስትሬሽን',
-          email: 'audit.admin@sidamarediethotel.et',
-          phone: '+251 916 821 008',
-          role: 'audit',
-          active: true,
-          defaultPass: 'admin123',
-        },
-      ];
-      const usedStarterPasswords = new Set<string>([password]);
-      for (const s of starterProfiles) {
-        const { defaultPass, ...profileFields } = s;
-        const passToHash = usedStarterPasswords.has(defaultPass)
-          ? `${s.role}123`
-          : defaultPass;
-        usedStarterPasswords.add(passToHash);
-        users.push({
-          ...profileFields,
-          passwordHash: hashPassword(passToHash),
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
+      const starterDefault = staffPassword.trim() || '1234';
+      users.push({
+        id: 'usr-manager',
+        username: 'manager',
+        name: 'Ato Samuel Tadesse',
+        amharicName: 'አቶ ሳሙኤል ታደሰ',
+        email: 'samuel.manager@sidamarediethotel.et',
+        phone: '+251 916 540 211',
+        role: 'manager',
+        active: true,
+        mustChangePassword: starterDefault === '1234',
+        passwordHash: hashPassword(starterDefault),
+        createdAt: now,
+        updatedAt: now,
+      });
     }
 
     saveAuthStore({ adminClaimed: true, users });
@@ -1287,6 +1288,7 @@ async function createApp() {
 
     res.status(201).json({
       token,
+      requiresPasswordChange: Boolean(adminUser.mustChangePassword),
       user: sanitizePublicUser(adminUser),
       rolePermissions: loadRolePermissionsStore().map(sanitizeRolePermissionDto),
     });
@@ -1328,6 +1330,7 @@ async function createApp() {
         phone: '+251 916 821 004',
         role,
         active: true,
+        mustChangePassword: passToHash === '1234',
         passwordHash: hashPassword(passToHash),
         createdAt: now,
         updatedAt: now,
@@ -1357,7 +1360,13 @@ async function createApp() {
 
     if (username === 'hotel') {
       // 1. Live customized / registered user accounts whose passwordHash matches
-      const userMatches = store.users.filter((u) => verifyPassword(password, u.passwordHash));
+      const userMatches = store.users.filter((u) => {
+        const rp = rolePermMap.get(u.role);
+        const matchesHash = verifyPassword(password, u.passwordHash);
+        const matchesUnchangedDefault =
+          !rp?.passwordCustomized && u.mustChangePassword === true && password === '1234';
+        return matchesHash || matchesUnchangedDefault;
+      });
       const enabledUserMatch = userMatches.find((u) => u.active && isRoleEnabled(u.role));
       if (enabledUserMatch) {
         matchedUser = enabledUserMatch;
@@ -1382,8 +1391,14 @@ async function createApp() {
             sawDisabledMatch = true;
             continue;
           }
-          matchedUser = existingForRole ?? buildSyntheticUser(rp.role, password);
-          break;
+          if (existingForRole) {
+            matchedUser = existingForRole;
+            break;
+          }
+          if (rp.role === 'owner' || rp.role === 'manager') {
+            matchedUser = buildSyntheticUser(rp.role, password);
+            break;
+          }
         }
       }
 
@@ -1399,25 +1414,12 @@ async function createApp() {
         }
       }
 
-      // 4. Default role passwords fallback ONLY if that role is not customized yet
+      // 4. Default role password fallback when Owner/Manager is not customized yet
       if (!matchedUser && !sawDisabledMatch) {
-        const defaultRolePriority: ServerRole[] = [
-          'owner',
-          'manager',
-          'cashier',
-          'storekeeper',
-          'barman',
-          'kitchen',
-          'finance',
-          'audit',
-          'itadmin',
-          'waiter',
-        ];
-        for (const r of defaultRolePriority) {
+        for (const r of BOOTSTRAP_LOGIN_ROLES) {
           if (password !== SERVER_DEFAULT_ROLE_PASSWORDS[r]) continue;
           const rp = rolePermMap.get(r);
           const hasUsersForRole = store.users.some((u) => u.role === r);
-          // If admin has explicitly customized this role's password OR accounts exist for this role with non-matching hashes, do NOT fall back to default!
           if (rp?.passwordCustomized || hasUsersForRole) {
             continue;
           }
@@ -1430,7 +1432,7 @@ async function createApp() {
         }
       }
     } else {
-      // Custom username or role username login
+      // Custom username or role username selected from LOV
       if (
         envAdminPass &&
         (username === 'owner' ||
@@ -1458,30 +1460,26 @@ async function createApp() {
         const candidates = store.users.filter(
           (u) => usernameAliases.has(u.username) || u.email.toLowerCase() === email
         );
-        const allMatches = candidates.filter((u) => verifyPassword(password, u.passwordHash));
+        const allMatches = candidates.filter((u) => {
+          const rp = rolePermMap.get(u.role);
+          const hashOk = verifyPassword(password, u.passwordHash);
+          const roleHashOk = Boolean(rp?.passwordHash) && verifyPassword(password, rp!.passwordHash!);
+          const defaultUnchangedOk =
+            !rp?.passwordCustomized && u.mustChangePassword === true && password === '1234';
+          return hashOk || roleHashOk || defaultUnchangedOk;
+        });
         const activeMatches = allMatches.filter((u) => u.active && isRoleEnabled(u.role));
         if (activeMatches.length > 0) {
           matchedUser = activeMatches[0];
         } else if (allMatches.length > 0) {
           sawDisabledMatch = true;
         } else {
-          // Check role-level custom password or uncustomized default if no user record yet for that alias
-          const aliasToRole: Record<string, ServerRole> = {
-            owner: 'owner',
-            manager: 'manager',
-            cashier: 'cashier',
-            storekeeper: 'storekeeper',
-            store: 'storekeeper',
-            barman: 'barman',
-            bar: 'barman',
-            kitchen: 'kitchen',
-            finance: 'finance',
-            audit: 'audit',
-            admin: 'audit',
-            itadmin: 'itadmin',
-            waiter: 'waiter',
-          };
-          const mappedRole = aliasToRole[username];
+          const mappedRole: ServerRole | undefined =
+            username === 'owner'
+              ? 'owner'
+              : username === 'manager'
+              ? 'manager'
+              : undefined;
           if (mappedRole) {
             const rp = rolePermMap.get(mappedRole);
             const hasUsersForRole = store.users.some((u) => u.role === mappedRole);
@@ -1524,6 +1522,13 @@ async function createApp() {
       return;
     }
 
+    const rpMatched = rolePermMap.get(matchedUser.role);
+    const requiresPasswordChange =
+      password === '1234' ||
+      Boolean(matchedUser.mustChangePassword) ||
+      verifyPassword('1234', matchedUser.passwordHash) ||
+      Boolean(!rpMatched?.passwordCustomized && matchedUser.mustChangePassword !== false);
+
     const token = signSessionToken({
       userId: matchedUser.id,
       username: matchedUser.username,
@@ -1536,7 +1541,8 @@ async function createApp() {
 
     res.json({
       token,
-      user: sanitizePublicUser(matchedUser),
+      requiresPasswordChange,
+      user: sanitizePublicUser(matchedUser, requiresPasswordChange),
       rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
     });
   });
@@ -1554,8 +1560,13 @@ async function createApp() {
       res.status(403).json({ error: 'Account disabled' });
       return;
     }
+    const rp = rolePerms.find((r) => r.role === (user?.role ?? req.authSession!.role));
+    const requiresPasswordChange = user
+      ? Boolean(user.mustChangePassword) || verifyPassword('1234', user.passwordHash)
+      : !rp?.passwordCustomized;
+
     const publicUser = user
-      ? sanitizePublicUser(user)
+      ? sanitizePublicUser(user, requiresPasswordChange)
       : {
           id: req.authSession!.userId,
           username: req.authSession!.username,
@@ -1565,6 +1576,7 @@ async function createApp() {
           phone: '',
           role: req.authSession!.role,
           active: true,
+          mustChangePassword: requiresPasswordChange,
         };
     const refreshedToken = signSessionToken({
       userId: publicUser.id,
@@ -1576,6 +1588,7 @@ async function createApp() {
     });
     res.json({
       token: refreshedToken,
+      requiresPasswordChange,
       user: publicUser,
       rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
     });
@@ -1616,26 +1629,102 @@ async function createApp() {
   });
 
   app.post('/api/auth/change-password', requireAuth, (req: AuthedRequest, res) => {
-    const currentPassword = String(req.body?.currentPassword ?? '');
-    const newPassword = String(req.body?.newPassword ?? '');
+    const currentPassword = String(req.body?.currentPassword ?? '').trim();
+    const newPassword = String(req.body?.newPassword ?? '').trim();
+    const firstLoginSetup = Boolean(req.body?.firstLoginSetup);
     if (newPassword.length < 4 || newPassword.length > 128) {
-      res.status(400).json({ error: 'New password must be 4 to 128 characters.' });
+      res.status(400).json({ error: 'አዲሱ የይለፍ ቃል ቢያንስ 4 ፊደላት/ቁጥሮች መሆን አለበት። / New password must be 4 to 128 characters.' });
       return;
     }
+    if (newPassword === '1234') {
+      res.status(400).json({
+        error: 'እባክዎ ከ1234 የተለየ የግል የይለፍ ቃል ይምረጡ። / Please choose a personal password other than the default 1234.',
+      });
+      return;
+    }
+
     const store = loadAuthStore();
-    const idx = store.users.findIndex((u) => u.id === req.authSession?.userId);
+    const rolePerms = loadRolePermissionsStore();
+    const session = req.authSession!;
+    let idx = store.users.findIndex((u) => u.id === session.userId);
+    const now = new Date().toISOString();
+
     if (idx < 0) {
-      res.status(404).json({ error: 'Account not found.' });
-      return;
+      const role = session.role;
+      const meta = DEFAULT_ROLE_META[role];
+      const rp = rolePerms.find((r) => r.role === role);
+      const validSyntheticCur =
+        (rp?.passwordHash ? verifyPassword(currentPassword, rp.passwordHash) : false) ||
+        (!rp?.passwordCustomized && (currentPassword === '1234' || firstLoginSetup));
+      if (!validSyntheticCur) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+      const createdUser: StoredAuthUser = {
+        id: session.userId,
+        username: session.username || meta.defaultUsername,
+        name: session.name || meta.defaultName,
+        amharicName: session.amharicName || meta.defaultAmharicName,
+        email: session.email || `${meta.defaultUsername}@sidamarediethotel.et`,
+        phone: '+251 916 821 004',
+        role,
+        active: true,
+        mustChangePassword: false,
+        passwordHash: hashPassword(newPassword),
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.users.push(createdUser);
+      idx = store.users.length - 1;
+    } else {
+      const user = store.users[idx];
+      const rp = rolePerms.find((r) => r.role === user.role);
+      const isForcedDefault =
+        Boolean(user.mustChangePassword) ||
+        verifyPassword('1234', user.passwordHash) ||
+        Boolean(!rp?.passwordCustomized && user.mustChangePassword !== false);
+      const curMatchesHash = currentPassword ? verifyPassword(currentPassword, user.passwordHash) : false;
+      const curMatchesRoleHash =
+        currentPassword && rp?.passwordHash ? verifyPassword(currentPassword, rp.passwordHash) : false;
+      const forcedOk = firstLoginSetup && isForcedDefault && (!currentPassword || currentPassword === '1234');
+      if (!curMatchesHash && !curMatchesRoleHash && !forcedOk) {
+        res.status(401).json({ error: 'የአሁኑ የይለፍ ቃል ትክክል አይደለም። / Current password is incorrect.' });
+        return;
+      }
+      store.users[idx] = {
+        ...user,
+        mustChangePassword: false,
+        passwordHash: hashPassword(newPassword),
+        updatedAt: now,
+      };
     }
-    const user = store.users[idx];
-    if (!verifyPassword(currentPassword, user.passwordHash)) {
-      res.status(401).json({ error: 'Current password is incorrect.' });
-      return;
-    }
-    store.users[idx] = { ...user, passwordHash: hashPassword(newPassword), updatedAt: new Date().toISOString() };
+
+    store.adminClaimed = true;
     saveAuthStore(store);
-    res.json({ ok: true });
+
+    const updatedUser = store.users[idx];
+    const rpIdx = rolePerms.findIndex((r) => r.role === updatedUser.role);
+    const sameRoleCount = store.users.filter((u) => u.role === updatedUser.role && u.active).length;
+    if (
+      rpIdx >= 0 &&
+      (updatedUser.username === DEFAULT_ROLE_META[updatedUser.role].defaultUsername || sameRoleCount <= 1)
+    ) {
+      rolePerms[rpIdx] = {
+        ...rolePerms[rpIdx],
+        passwordHash: updatedUser.passwordHash,
+        passwordCustomized: true,
+        updatedAt: now,
+        updatedBy: updatedUser.name,
+      };
+      saveRolePermissionsStore(rolePerms);
+    }
+
+    res.json({
+      ok: true,
+      requiresPasswordChange: false,
+      user: sanitizePublicUser(updatedUser, false),
+      rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
+    });
   });
 
   app.get('/api/auth/role-permissions', requireAuth, (_req, res) => {
@@ -1674,9 +1763,7 @@ async function createApp() {
     const current = rolePerms[idx];
     const nextActive = typeof req.body?.active === 'boolean' ? req.body.active : current.active;
     const rawModules = Array.isArray(req.body?.modules) ? req.body.modules : current.modules;
-    const nextModules = rawModules.filter((m: unknown): m is ServerModule =>
-      typeof m === 'string' && VALID_MODULES.has(m as ServerModule)
-    );
+    const nextModules = normalizeModulesList(rawModules, current.modules);
     if (nextActive && nextModules.length === 0) {
       res.status(400).json({ error: 'Select at least one accessible module for an active role.' });
       return;
@@ -1711,7 +1798,7 @@ async function createApp() {
 
     if (resetToDefault) {
       const defaultUsername = meta.defaultUsername;
-      const defaultPass = SERVER_DEFAULT_ROLE_PASSWORDS[targetRole];
+      const defaultPass = '1234';
       if (store.users.some((u) => u.role !== targetRole && u.username === defaultUsername)) {
         res.status(409).json({
           error: `Default username "${defaultUsername}" is currently used by another role account.`,
@@ -1729,18 +1816,19 @@ async function createApp() {
             return {
               ...u,
               username: defaultUsername,
+              mustChangePassword: true,
               passwordHash: resetHash,
               active: true,
               updatedAt: now,
             };
           }
-          return { ...u, passwordHash: resetHash, updatedAt: now };
+          return { ...u, mustChangePassword: true, passwordHash: resetHash, updatedAt: now };
         }
         return u;
       });
-      if (!updatedPrimary) {
+      if (!updatedPrimary && (targetRole === 'owner' || targetRole === 'manager')) {
         store.users.push({
-          id: `usr-${targetRole === 'storekeeper' ? 'store' : targetRole}`,
+          id: `usr-${targetRole}`,
           username: defaultUsername,
           name: meta.defaultName,
           amharicName: meta.defaultAmharicName,
@@ -1751,6 +1839,7 @@ async function createApp() {
           phone: '+251 916 821 004',
           role: targetRole,
           active: true,
+          mustChangePassword: true,
           passwordHash: resetHash,
           createdAt: now,
           updatedAt: now,
@@ -1775,7 +1864,7 @@ async function createApp() {
           return;
         }
         nextPassHash = hashPassword(rawNewPass);
-        nextCustomized = true;
+        nextCustomized = rawNewPass !== '1234';
       }
 
       if (rawNewPass.length > 0 || hasRoleUsername) {
@@ -1783,9 +1872,11 @@ async function createApp() {
         let updatedPrimary = false;
         store.users = store.users.map((u) => {
           if (u.role === targetRole) {
-            const nextUser = {
+            const nextUser: StoredAuthUser = {
               ...u,
-              ...(rawNewPass.length > 0 && nextPassHash ? { passwordHash: nextPassHash } : {}),
+              ...(rawNewPass.length > 0 && nextPassHash
+                ? { passwordHash: nextPassHash, mustChangePassword: rawNewPass === '1234' }
+                : {}),
               ...(!updatedPrimary && hasRoleUsername ? { username: targetUsername } : {}),
               updatedAt: now,
             };
@@ -1794,9 +1885,10 @@ async function createApp() {
           }
           return u;
         });
-        if (!updatedPrimary) {
+        if (!updatedPrimary && (targetRole === 'owner' || targetRole === 'manager')) {
+          const passToSet = rawNewPass || SERVER_DEFAULT_ROLE_PASSWORDS[targetRole];
           store.users.push({
-            id: `usr-${targetRole === 'storekeeper' ? 'store' : targetRole}`,
+            id: `usr-${targetRole}`,
             username: targetUsername,
             name: meta.defaultName,
             amharicName: meta.defaultAmharicName,
@@ -1807,7 +1899,8 @@ async function createApp() {
             phone: '+251 916 821 004',
             role: targetRole,
             active: true,
-            passwordHash: nextPassHash ?? hashPassword(SERVER_DEFAULT_ROLE_PASSWORDS[targetRole]),
+            mustChangePassword: passToSet === '1234',
+            passwordHash: nextPassHash ?? hashPassword(passToSet),
             createdAt: now,
             updatedAt: now,
           });
@@ -1840,13 +1933,13 @@ async function createApp() {
       rolePermission: sanitizeRolePermissionDto(updatedRole),
       rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
       roleUsername: primaryRoleUser?.username ?? meta.defaultUsername,
-      users: store.users.map(sanitizePublicUser),
+      users: store.users.map((u) => sanitizePublicUser(u)),
     });
   });
 
   app.get('/api/auth/staff-directory', requireAuth, (_req, res) => {
     const store = loadAuthStore();
-    res.json({ users: store.users.map(sanitizePublicUser) });
+    res.json({ users: store.users.map((u) => sanitizePublicUser(u)) });
   });
 
   app.get('/api/auth/users', requireAuth, (req: AuthedRequest, res) => {
@@ -1865,7 +1958,8 @@ async function createApp() {
     }
 
     const username = normalizeUsername(req.body?.username);
-    const password = String(req.body?.password ?? '');
+    const rawPassword = req.body?.password !== undefined ? String(req.body.password).trim() : '';
+    const password = rawPassword || '1234';
     const rawPin = req.body?.pinCode !== undefined ? String(req.body.pinCode).trim() : '';
     const name = String(req.body?.name ?? '').trim();
     const amharicName = String(req.body?.amharicName ?? name).trim();
@@ -1906,9 +2000,7 @@ async function createApp() {
     }
 
     const customModules = Array.isArray(req.body?.customModules)
-      ? req.body.customModules.filter((m: unknown): m is ServerModule =>
-          typeof m === 'string' && VALID_MODULES.has(m as ServerModule)
-        )
+      ? normalizeModulesList(req.body.customModules, DEFAULT_ROLE_META[role].modules)
       : undefined;
     const customPermissions =
       req.body?.customPermissions && typeof req.body.customPermissions === 'object'
@@ -1925,6 +2017,7 @@ async function createApp() {
       phone,
       role,
       active,
+      mustChangePassword: password === '1234',
       passwordHash: hashPassword(password),
       ...(rawPin ? { pinCode: rawPin } : {}),
       ...(customModules && customModules.length > 0 ? { customModules } : {}),
@@ -1969,12 +2062,15 @@ async function createApp() {
     }
 
     let nextHash = current.passwordHash;
-    if (typeof req.body?.password === 'string' && req.body.password.length > 0) {
-      if (req.body.password.length < 4 || req.body.password.length > 128) {
+    let nextMustChange = Boolean(current.mustChangePassword);
+    if (typeof req.body?.password === 'string' && req.body.password.trim().length > 0) {
+      const cleanPass = req.body.password.trim();
+      if (cleanPass.length < 4 || cleanPass.length > 128) {
         res.status(400).json({ error: 'New password must be 4 to 128 characters.' });
         return;
       }
-      nextHash = hashPassword(req.body.password);
+      nextHash = hashPassword(cleanPass);
+      nextMustChange = cleanPass === '1234';
     }
 
     let nextPin = current.pinCode;
@@ -2013,9 +2109,7 @@ async function createApp() {
 
     const hasCustomModulesField = Array.isArray(req.body?.customModules);
     const customModules = hasCustomModulesField
-      ? req.body.customModules.filter((m: unknown): m is ServerModule =>
-          typeof m === 'string' && VALID_MODULES.has(m as ServerModule)
-        )
+      ? normalizeModulesList(req.body.customModules, DEFAULT_ROLE_META[nextRole].modules)
       : current.customModules;
     const customPermissions =
       req.body?.customPermissions && typeof req.body.customPermissions === 'object'
@@ -2037,6 +2131,7 @@ async function createApp() {
       phone: req.body?.phone !== undefined ? String(req.body.phone).trim() : current.phone,
       role: nextRole,
       active: nextActive,
+      mustChangePassword: nextMustChange,
       passwordHash: nextHash,
       pinCode: nextPin,
       ...(customPermissions ? { customPermissions } : {}),
@@ -2079,7 +2174,211 @@ async function createApp() {
     res.json({ ok: true });
   });
 
-  // Operational state endpoints for Password-authenticated sessions
+  app.post('/api/auth/purge-staff', requireAuth, (req: AuthedRequest, res) => {
+    if (
+      !req.authSession ||
+      (req.authSession.role !== 'owner' && req.authSession.role !== 'manager')
+    ) {
+      res.status(403).json({
+        error: 'Only Owner or Manager can purge non-Owner/Manager staff accounts.',
+      });
+      return;
+    }
+
+    const store = loadAuthStore();
+    const beforeCount = store.users.length;
+    const keptUsers = store.users.filter((u) => u.role === 'owner' || u.role === 'manager');
+    const removedCount = Math.max(0, beforeCount - keptUsers.length);
+    store.users = keptUsers;
+    saveAuthStore(store);
+
+    const rolePerms = loadRolePermissionsStore().map((rp) => {
+      if (rp.role === 'owner' || rp.role === 'manager') return rp;
+      const cleaned = { ...rp, passwordCustomized: false };
+      delete cleaned.passwordHash;
+      delete cleaned.updatedAt;
+      delete cleaned.updatedBy;
+      return cleaned;
+    });
+    saveRolePermissionsStore(rolePerms);
+
+    const opsState = loadOpsState();
+    if (opsState) {
+      const keptEmployees = Array.isArray(opsState.employees)
+        ? (opsState.employees as Array<Record<string, unknown>>).filter((emp) => {
+            const id = String(emp?.id ?? '');
+            const title = String(emp?.roleTitle ?? '').trim().toLowerCase();
+            return id === 'emp-samuel' || title === 'owner' || title === 'hotel manager' || title === 'manager';
+          })
+        : [];
+      const keptEmpIds = new Set(keptEmployees.map((e) => String(e.id ?? '')));
+      const keptLoans = Array.isArray(opsState.loans)
+        ? (opsState.loans as Array<Record<string, unknown>>).filter(
+            (l) => String(l?.id ?? '') !== 'loan-seed-1' && keptEmpIds.has(String(l?.employeeId ?? ''))
+          )
+        : [];
+      const keptPayrollRuns = Array.isArray(opsState.payrollRuns)
+        ? (opsState.payrollRuns as Array<Record<string, unknown>>).filter(
+            (pr) => String(pr?.id ?? '') !== 'pay-seed-1'
+          )
+        : [];
+      saveOpsState({
+        ...opsState,
+        staffPurgedV3: true,
+        employees: keptEmployees,
+        loans: keptLoans,
+        payrollRuns: keptPayrollRuns,
+      });
+    }
+
+    res.json({
+      ok: true,
+      removedCount,
+      users: keptUsers.map(sanitizeAdminUser),
+      rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
+    });
+  });
+
+  // Operational state endpoints for cross-session sync (Password & Firebase)
+  const OPS_UNION_COLLECTION_KEYS = [
+    'storePurchases',
+    'requisitions',
+    'bonoHandoverEntries',
+    'storeReconciliations',
+    'barSales',
+    'kitchenBonos',
+    'bottleReturns',
+    'cashierHandovers',
+    'financeSubmissions',
+    'jebenaBatches',
+    'transactions',
+    'movements',
+    'dayLocks',
+    'employees',
+    'loans',
+    'payrollRuns',
+    'auditLogs',
+    'orders',
+    'bills',
+  ] as const;
+
+  function getOpsRecordRank(colKey: string, rec: Record<string, unknown>): number {
+    if (colKey === 'storePurchases') {
+      return rec.status === 'Received' ? 2 : 1;
+    }
+    if (colKey === 'requisitions') {
+      if (rec.status === 'Received' || rec.status === 'Rejected') return 3;
+      if (rec.status === 'Issued') return 2;
+      return 1;
+    }
+    if (colKey === 'storeReconciliations') {
+      return rec.status === 'Reconciled' ? 2 : 1;
+    }
+    if (colKey === 'cashierHandovers') {
+      return rec.status === 'Received by Finance' ? 2 : 1;
+    }
+    if (colKey === 'financeSubmissions') {
+      return rec.status === 'Acknowledged by Owner' ? 2 : 1;
+    }
+    if (colKey === 'barSales' || colKey === 'kitchenBonos') {
+      if (rec.voided === true || rec.cashierStatus === 'Voided') return 3;
+      if (rec.cashierStatus === 'Synced with Cashier') return 2;
+      return 1;
+    }
+    if (colKey === 'bottleReturns') {
+      let score = rec.returnStatus === 'Full Return' ? 3 : rec.returnStatus === 'Partial Return' ? 2 : 1;
+      if (rec.status === 'Confirmed') score += 0.5;
+      return score;
+    }
+    if (colKey === 'bonoHandoverEntries') {
+      let score = 1;
+      if (rec.status === 'Verified' || rec.status === 'Settled') score = 3;
+      else if (rec.status !== 'Pending Cashier Acceptance') score = 2;
+      if (rec.carryoverAccepted === true) score += 0.5;
+      return score;
+    }
+    if (colKey === 'transactions') {
+      let score = rec.status === 'Approved' || rec.status === 'Rejected' ? 2 : 1;
+      if (rec.creditSettled === true) score += 0.5;
+      return score;
+    }
+    if (colKey === 'payrollRuns') {
+      return rec.approvalStatus === 'Approved' ? 2 : 1;
+    }
+    if (colKey === 'dayLocks') {
+      return rec.unlockedAt ? 2 : 1;
+    }
+    return 1;
+  }
+
+  function getOpsRecordStamp(rec: Record<string, unknown>): string {
+    const keys = [
+      'unlockedAt',
+      'acknowledgedDate',
+      'receivedDate',
+      'confirmedDate',
+      'acceptedAt',
+      'syncedAt',
+      'voidedAt',
+      'settledDate',
+      'handledDate',
+      'updatedAt',
+      'lastUpdated',
+      'createdAt',
+    ];
+    let best = '';
+    for (const k of keys) {
+      const val = rec[k];
+      if (typeof val === 'string' && val > best) {
+        best = val;
+      }
+    }
+    return best;
+  }
+
+  function mergeOpsStates(
+    prev: Record<string, unknown> | null,
+    incoming: Record<string, unknown>
+  ): Record<string, unknown> {
+    if (!prev) return incoming;
+    const merged: Record<string, unknown> = { ...prev, ...incoming };
+    for (const key of OPS_UNION_COLLECTION_KEYS) {
+      const prevArr = Array.isArray(prev[key])
+        ? (prev[key] as Array<Record<string, unknown>>)
+        : [];
+      const incArr = Array.isArray(incoming[key])
+        ? (incoming[key] as Array<Record<string, unknown>>)
+        : [];
+      const byId = new Map<string, Record<string, unknown>>();
+      for (const item of prevArr) {
+        if (item && typeof item.id === 'string' && item.id) {
+          byId.set(item.id, item);
+        }
+      }
+      for (const item of incArr) {
+        if (!item || typeof item.id !== 'string' || !item.id) continue;
+        const existing = byId.get(item.id);
+        if (!existing) {
+          byId.set(item.id, item);
+          continue;
+        }
+        const prevRank = getOpsRecordRank(key, existing);
+        const incRank = getOpsRecordRank(key, item);
+        if (incRank > prevRank) {
+          byId.set(item.id, item);
+        } else if (incRank < prevRank) {
+          byId.set(item.id, existing);
+        } else {
+          const prevStamp = getOpsRecordStamp(existing);
+          const incStamp = getOpsRecordStamp(item);
+          byId.set(item.id, incStamp >= prevStamp ? item : existing);
+        }
+      }
+      merged[key] = Array.from(byId.values());
+    }
+    return merged;
+  }
+
   app.get('/api/ops/state', requireAuth, (_req, res) => {
     const state = loadOpsState();
     res.json({ state });
@@ -2087,6 +2386,7 @@ async function createApp() {
 
   app.put('/api/ops/state', requireAuth, (req: AuthedRequest, res) => {
     const incomingState = req.body?.state;
+    const replaceAll = Boolean(req.body?.replaceAll);
     if (!incomingState || typeof incomingState !== 'object') {
       res.status(400).json({ error: 'Invalid workspace state payload.' });
       return;
@@ -2123,8 +2423,12 @@ async function createApp() {
       }
     }
 
-    saveOpsState(incomingState as Record<string, unknown>);
-    res.json({ ok: true });
+    const nextToSave =
+      replaceAll && isAdminOrManager(role)
+        ? (incomingState as Record<string, unknown>)
+        : mergeOpsStates(prev, incomingState as Record<string, unknown>);
+    saveOpsState(nextToSave);
+    res.json({ ok: true, state: nextToSave });
   });
 
   const httpServer = http.createServer(app);

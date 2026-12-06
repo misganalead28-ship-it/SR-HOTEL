@@ -84,6 +84,9 @@
         "demoPurgedV2": {
           "type": "boolean"
         },
+        "staffPurgedV3": {
+          "type": "boolean"
+        },
         "hotelName": {
           "type": "string",
           "maxLength": 120
@@ -145,6 +148,9 @@
         "pinCode": {
           "type": "string",
           "maxLength": 20
+        },
+        "mustChangePassword": {
+          "type": "boolean"
         },
         "active": {
           "type": "boolean"
@@ -1010,6 +1016,9 @@
         "creditParty": { "type": "string", "maxLength": 120 },
         "creditSettled": { "type": "boolean" },
         "cashierStatus": { "type": "string", "enum": ["Pending Cashier", "Synced with Cashier", "Voided"] },
+        "handedOverToCashier": { "type": "boolean" },
+        "handedOverAt": { "type": "string", "maxLength": 40 },
+        "handedOverBy": { "type": "string", "maxLength": 120 },
         "syncedBy": { "type": "string", "maxLength": 120 },
         "syncedAt": { "type": "string", "maxLength": 40 },
         "voided": { "type": "boolean" },

@@ -140,7 +140,6 @@ export const KitchenModule: React.FC = () => {
   }, [db.jebenaBatches, todayISO]);
 
   useEffect(() => {
-    const pendingTotal = pendingDeliveries.length + bonoStats.pending.length;
     registerHeaderTasks(
       'kitchen',
       [
@@ -159,12 +158,11 @@ export const KitchenModule: React.FC = () => {
         {
           id: 'stock_sync',
           label: language === 'am' ? 'የኪችን ስቶክ እና ዝርዝር' : 'Kitchen Stock & Log',
-          badge: pendingTotal > 0 ? pendingTotal : undefined,
         },
       ],
       'kitchen_ticket'
     );
-  }, [registerHeaderTasks, language, pendingDeliveries.length, bonoStats.pending.length]);
+  }, [registerHeaderTasks, language]);
 
   useEffect(() => {
     setFlowSubView('tickets');
@@ -414,6 +412,8 @@ export const KitchenModule: React.FC = () => {
       });
       if (res.ok) {
         setBatchCount('1');
+        setBatchCups('10');
+        setBatchCoffeeKg('0.25');
         setBatchNotes('');
       }
     });
@@ -438,8 +438,8 @@ export const KitchenModule: React.FC = () => {
           <Lock className="w-4 h-4 text-[#D97706] shrink-0" />
           <span>
             {language === 'am'
-              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) በፋይናንስ ተዘግቷል (Day Locked)። አዲስ ቦኖ ለመመዝገብ ባለቤት ወይም ኦዲት ቀኑን መክፈት አለባቸው።`
-              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Finance handover. Owner or Audit must unlock the day before recording new tickets/bonos.`}
+              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) በፋይናንስ ተዘግቷል (Day Locked)። አዲስ ቦኖ ለመመዝገብ ባለቤት ወይም ሥራ አስኪያጅ ቀኑን መክፈት አለባቸው።`
+              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Finance handover. Owner or Manager must unlock the day before recording new tickets/bonos.`}
           </span>
         </div>
       )}
@@ -566,19 +566,6 @@ export const KitchenModule: React.FC = () => {
                 <h2 className="text-base font-bold text-slate-900">
                   {formatStreamLabel(activeFlow)}
                 </h2>
-                <div className="text-xs text-slate-600 tabular-nums">
-                  {language === 'am' ? 'ካሸር የሚጠብቁ' : 'Pending'}:{' '}
-                  <strong className="font-mono text-[#D97706]">{bonoStats.pending.length}</strong> ·{' '}
-                  {language === 'am' ? 'ዛሬ የተናበቡ' : 'Synced'}:{' '}
-                  <strong className="font-mono text-[#2E5A3D]">{bonoStats.syncedToday.length}</strong>
-                  {bonoStats.voidedCount > 0 && (
-                    <>
-                      {' '}
-                      · {language === 'am' ? 'የተሰረዙ' : 'Voided'}:{' '}
-                      <strong className="font-mono text-rose-700">{bonoStats.voidedCount}</strong>
-                    </>
-                  )}
-                </div>
               </div>
             </div>
 
@@ -607,9 +594,7 @@ export const KitchenModule: React.FC = () => {
                         : 'text-slate-700 hover:bg-emerald-50'
                     }`}
                   >
-                    {language === 'am'
-                      ? `የጀበና ዙር (${todayJebenaBatches.totalBatches})`
-                      : `Jebena Batches (${todayJebenaBatches.totalBatches})`}
+                    {language === 'am' ? 'የጀበና ዙር' : 'Jebena Batches'}
                   </button>
                 )}
                 <button
@@ -1113,9 +1098,7 @@ export const KitchenModule: React.FC = () => {
                     : 'text-slate-700 hover:bg-amber-50'
                 }`}
               >
-                {language === 'am'
-                  ? `ከስቶር የመጡ (${pendingDeliveries.length})`
-                  : `Incoming Deliveries (${pendingDeliveries.length})`}
+                {language === 'am' ? 'ከስቶር የመጡ' : 'Incoming Deliveries'}
               </button>
               <button
                 type="button"
@@ -1126,9 +1109,7 @@ export const KitchenModule: React.FC = () => {
                     : 'text-slate-700 hover:bg-amber-50'
                 }`}
               >
-                {language === 'am'
-                  ? `ካሸር የሚጠብቁ (${bonoStats.pending.length})`
-                  : `Pending Cashier Tickets (${bonoStats.pending.length})`}
+                {language === 'am' ? 'ካሸር የሚጠብቁ' : 'Pending Cashier Tickets'}
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1189,9 +1170,6 @@ export const KitchenModule: React.FC = () => {
                       : 'Incoming Store Deliveries (Kitchen & Jebena Buna)'}
                   </span>
                 </div>
-                <span className="text-xs font-mono font-bold text-[#D97706]">
-                  {pendingDeliveries.length}
-                </span>
               </div>
 
               {pendingDeliveries.length === 0 ? (
@@ -1252,9 +1230,6 @@ export const KitchenModule: React.FC = () => {
                     ? 'ካሸር ማረጋገጫ የሚጠብቁ ቲኬቶች / ቦኖዎች'
                     : 'Tickets & Bonos Awaiting Cashier Sync'}
                 </h3>
-                <span className="text-xs font-mono font-bold text-[#D97706]">
-                  {bonoStats.pending.length}
-                </span>
               </div>
               {bonoStats.pending.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-500">

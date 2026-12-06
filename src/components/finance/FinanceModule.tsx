@@ -344,12 +344,11 @@ export const FinanceModule: React.FC = () => {
         {
           id: 'handovers',
           label: language === 'am' ? 'የካሸር እና ባለቤት ርክክብ' : 'Cashier & Owner Handovers',
-          badge: pendingHandovers.length > 0 ? pendingHandovers.length : undefined,
         },
       ],
       'transactions'
     );
-  }, [registerHeaderTasks, language, pendingHandovers.length]);
+  }, [registerHeaderTasks, language]);
 
   useEffect(() => {
     setLedgerSubView('ledger');
@@ -428,6 +427,8 @@ export const FinanceModule: React.FC = () => {
       setEmpName('');
       setEmpAmName('');
       setEmpBasic('');
+      setEmpTrans('0');
+      setEmpPos('0');
       setEmpBank('');
       setFeedback({
         ok: true,
@@ -578,8 +579,8 @@ export const FinanceModule: React.FC = () => {
           <Lock className="w-4 h-4 text-amber-700 shrink-0" />
           <span>
             {language === 'am'
-              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) ከካሸር ርክክብ በኋላ ተዘግቷል (Day Locked)። ቀኑን ለማስተካከል ባለቤት/ኦዲት መክፈት አለባቸው።`
-              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Cashier handover acceptance. Owner or Audit must unlock the date before modifying its transactions.`}
+              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) ከካሸር ርክክብ በኋላ ተዘግቷል (Day Locked)። ቀኑን ለማስተካከል ባለቤት/ሥራ አስኪያጅ መክፈት አለባቸው።`
+              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Cashier handover acceptance. Owner or Manager must unlock the date before modifying its transactions.`}
           </span>
         </div>
       )}
@@ -902,9 +903,7 @@ export const FinanceModule: React.FC = () => {
                     : 'text-slate-700 hover:bg-amber-50'
                 }`}
               >
-                {language === 'am'
-                  ? `ከካሸር መረከብ (${pendingHandovers.length})`
-                  : `Receive Cashier Handovers (${pendingHandovers.length})`}
+                {language === 'am' ? 'ከካሸር መረከብ' : 'Receive Cashier Handovers'}
               </button>
               <button
                 type="button"
@@ -969,9 +968,6 @@ export const FinanceModule: React.FC = () => {
                     {language === 'am' ? 'ከካሸር መረከብ' : 'Receive Cashier Handover'}
                   </h2>
                 </div>
-                <span className="text-xs font-mono font-bold text-slate-500">
-                  {pendingHandovers.length} {language === 'am' ? 'በመጠባበቅ ላይ' : 'pending'}
-                </span>
               </div>
 
               {pendingHandovers.length === 0 ? (
@@ -1102,7 +1098,10 @@ export const FinanceModule: React.FC = () => {
                             : 'Finance summary submitted to Owner.'
                           : r.error ?? 'Error',
                       });
-                      if (r.ok) setOwnerNotes('');
+                      if (r.ok) {
+                        setOwnerNotes('');
+                        setOwnerPeriod(`Daily Close ${todayISO}`);
+                      }
                     })
                   }
                   className="w-full py-3 bg-[#D97706] hover:bg-amber-700 text-white text-sm font-bold rounded-xl cursor-pointer transition-colors disabled:opacity-50"
@@ -1159,9 +1158,7 @@ export const FinanceModule: React.FC = () => {
                 >
                   <Users className="w-3.5 h-3.5 text-[#D97706]" />
                   <span>
-                    {language === 'am'
-                      ? `የሰራተኞች ዝርዝር (${db.employees.length})`
-                      : `Staff Directory (${db.employees.length})`}
+                    {language === 'am' ? 'የሰራተኞች ዝርዝር' : 'Staff Directory'}
                   </span>
                 </button>
               )}
@@ -1180,9 +1177,7 @@ export const FinanceModule: React.FC = () => {
               >
                 <CreditCard className="w-3.5 h-3.5" />
                 <span>
-                  {language === 'am'
-                    ? `ብድር እና አድቫንስ (${db.loans.filter((l) => l.status === 'Active').length})`
-                    : `Loans & Advances (${db.loans.filter((l) => l.status === 'Active').length})`}
+                  {language === 'am' ? 'ብድር እና አድቫንስ' : 'Loans & Advances'}
                 </span>
               </button>
               {payrollSubView === 'sheet' && (
@@ -1251,9 +1246,7 @@ export const FinanceModule: React.FC = () => {
                       }
                       className="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer"
                     >
-                      {language === 'am'
-                        ? `የተላኩ ዙሮች CSV (${db.payrollRuns.length})`
-                        : `Runs CSV (${db.payrollRuns.length})`}
+                      {language === 'am' ? 'የተላኩ ዙሮች CSV' : 'Runs CSV'}
                     </button>
                   )}
                 </>

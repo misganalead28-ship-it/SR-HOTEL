@@ -66,6 +66,8 @@ interface UnifiedBonoRow {
   totalAmount: number;
   recordedBy: string;
   cashierStatus: string;
+  handedOverToCashier?: boolean;
+  handedOverBy?: string;
   isCredit?: boolean;
   creditParty?: string;
   voided?: boolean;
@@ -171,6 +173,8 @@ export const CashierModule: React.FC = () => {
       totalAmount: b.totalAmount,
       recordedBy: b.recordedBy,
       cashierStatus: b.cashierStatus ?? 'Synced with Cashier',
+      handedOverToCashier: b.handedOverToCashier,
+      handedOverBy: b.handedOverBy,
       isCredit: b.isCredit,
       creditParty: b.creditParty,
       voided: b.voided || b.cashierStatus === 'Voided',
@@ -400,22 +404,18 @@ export const CashierModule: React.FC = () => {
         {
           id: 'accept_bono',
           label: language === 'am' ? 'መነሻ ቦኖ እና ጥሬ ምትክ' : 'Float & Cash Swap',
-          badge: pendingAllocationsCount > 0 ? pendingAllocationsCount : undefined,
         },
         {
           id: 'tickets_sync',
           label: language === 'am' ? '4-ክፍል ቲኬት ማተሳሰብ' : '4-Stream Tickets',
-          badge: pendingAllCount > 0 ? pendingAllCount : undefined,
         },
         {
           id: 'waiter_float',
           label: language === 'am' ? 'መዝጊያ እና ካሪኦቨር' : 'Settle & Rollover',
-          badge: pendingCarryoversCount > 0 ? pendingCarryoversCount : undefined,
         },
         {
           id: 'transfer_credit',
           label: language === 'am' ? 'ትራንስፈር እና ዱቤ' : 'Transfers & Credit',
-          badge: unsettledCredits.length > 0 ? unsettledCredits.length : undefined,
         },
         {
           id: 'reconciliation',
@@ -428,14 +428,7 @@ export const CashierModule: React.FC = () => {
       ],
       'accept_bono'
     );
-  }, [
-    registerHeaderTasks,
-    language,
-    pendingAllocationsCount,
-    pendingAllCount,
-    pendingCarryoversCount,
-    unsettledCredits.length,
-  ]);
+  }, [registerHeaderTasks, language]);
 
   const todaySummary = useMemo(() => {
     const todayTx = db.transactions.filter(
@@ -515,7 +508,8 @@ export const CashierModule: React.FC = () => {
             : `Reconciled ${formatStreamLabel(bono.stream)} ${bono.bonoNumber} (${formatETB(bono.totalAmount)}).`
           : res.error ?? 'Error',
       });
-      if (res.ok && bonoCollectCredit) {
+      if (res.ok) {
+        setBonoPaymentMethod('Cash');
         setBonoCollectCredit(false);
         setBonoCreditParty('');
       }
@@ -634,12 +628,13 @@ export const CashierModule: React.FC = () => {
       setExpAmount('');
       setExpRef('');
       setExpDesc('');
+      setExpMethod('Cash');
     } finally {
       window.setTimeout(() => setBusyKey(null), 350);
     }
   };
 
-  const canSelfOverride = ['owner', 'manager', 'audit', 'itadmin'].includes(activeUser.role);
+  const canSelfOverride = ['owner', 'manager'].includes(activeUser.role);
 
   const handleHandover = async () => {
     if (busyKey) return;
@@ -654,8 +649,8 @@ export const CashierModule: React.FC = () => {
             ok: false,
             text:
               language === 'am'
-                ? 'ያልተዘጉ ቦኖዎች ወይም ካሪኦቨሮች ስላሉ ቀኑን ለመዝጋት የባለቤት / ሥራ አስኪያጅ / አድሚኒስትሬሽን ማረጋገጫ እና ምክንያት ያስፈልጋል።'
-                : 'Open-Bono Shift Close Gate: settle all waiter floats and confirm carryovers first, or provide an Owner/Manager/Admin override reason.',
+                ? 'ያልተዘጉ ቦኖዎች ወይም ካሪኦቨሮች ስላሉ ቀኑን ለመዝጋት የባለቤት / ሥራ አስኪያጅ ማረጋገጫ እና ምክንያት ያስፈልጋል።'
+                : 'Open-Bono Shift Close Gate: settle all waiter floats and confirm carryovers first, or provide an Owner / Manager override reason.',
           });
           return;
         }
@@ -668,8 +663,8 @@ export const CashierModule: React.FC = () => {
               ok: false,
               text:
                 language === 'am'
-                  ? 'የባለቤት / ሥራ አስኪያጅ / አድሚኒስትሬሽን የተጠቃሚ ስም እና የይለፍ ቃል ያስገቡ።'
-                  : 'Enter Owner, Manager, or Administration username and password to authorize shift close override.',
+                  ? 'የባለቤት / ሥራ አስኪያጅ የተጠቃሚ ስም እና የይለፍ ቃል ያስገቡ።'
+                  : 'Enter Owner or Manager username and password to authorize shift close override.',
             });
             return;
           }
@@ -684,7 +679,7 @@ export const CashierModule: React.FC = () => {
                 check.error ??
                 (language === 'am'
                   ? 'የማረጋገጫ የተጠቃሚ ስም ወይም የይለፍ ቃል ትክክል አይደለም።'
-                  : 'Invalid Owner, Manager, or Administration override credentials.'),
+                  : 'Invalid Owner or Manager override credentials.'),
             });
             return;
           }
@@ -732,8 +727,8 @@ export const CashierModule: React.FC = () => {
           <Lock className="w-4 h-4 text-[#D97706] shrink-0" />
           <span>
             {language === 'am'
-              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) በፋይናንስ ተረክቦ ተዘግቷል (Day Locked)። ለማስተካከል ባለቤት/ኦዲት ቀኑን መክፈት አለባቸው።`
-              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Finance handover acceptance. Owner or Audit must unlock the day before posting edits.`}
+              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) በፋይናንስ ተረክቦ ተዘግቷል (Day Locked)። ለማስተካከል ባለቤት / ሥራ አስኪያጅ ቀኑን መክፈት አለባቸው።`
+              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Finance handover acceptance. Owner or Manager must unlock the day before posting edits.`}
           </span>
         </div>
       )}
@@ -980,37 +975,18 @@ export const CashierModule: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-amber-100">
             <div className="flex items-center gap-2">
               <ChefHat className="w-5 h-5 text-[#D97706]" />
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  {language === 'am'
-                    ? 'የ4-ክፍል ቦኖ እና ቲኬት ማተሳሰብ'
-                    : '4-Stream Ticket & Bono Reconciliation'}
-                </h2>
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  {language === 'am'
-                    ? `የሚጠብቅ፡ ባር ${formatETB(reconciliation.barPendingValue, false)} · ኪችን/ስጋ ቤት ${formatETB(
-                        reconciliation.kitchenOnlyPendingValue,
-                        false
-                      )} · የጀበና ቡና ${formatETB(reconciliation.jebenaPendingValue, false)}`
-                    : `Pending Sync: Bar ${formatETB(
-                        reconciliation.barPendingValue,
-                        false
-                      )} · Kitchen/Butchery ${formatETB(
-                        reconciliation.kitchenOnlyPendingValue,
-                        false
-                      )} · Jebena Buna ${formatETB(reconciliation.jebenaPendingValue, false)}`}
-                </p>
-              </div>
+              <h2 className="text-base font-bold text-slate-900">
+                {language === 'am'
+                  ? 'የ4-ክፍል ቦኖ እና ቲኬት ማተሳሰብ'
+                  : '4-Stream Ticket & Bono Reconciliation'}
+              </h2>
             </div>
-            <span className="text-xs font-mono font-bold text-[#D97706] tabular-nums">
-              {pendingAllCount} {language === 'am' ? 'በመጠባበቅ ላይ' : 'Pending'}
-            </span>
           </div>
 
           <div className="flex flex-wrap gap-1.5 no-print">
             {(
               [
-                { id: 'all_pending', en: `All Pending (${pendingAllCount})`, am: `ሁሉም (${pendingAllCount})` },
+                { id: 'all_pending', en: 'All Pending', am: 'ሁሉም የሚጠብቁ' },
                 { id: 'kitchen_ticket', en: 'Kitchen Tickets', am: 'ኪችን ቲኬት' },
                 { id: 'bar_bono', en: 'Bar Bonos', am: 'ባር ቦኖ' },
                 { id: 'butchery_bono', en: 'Butchery / Meat', am: 'ስጋ ቤት ቦኖ' },
@@ -1101,6 +1077,15 @@ export const CashierModule: React.FC = () => {
                         {formatETB(bono.totalAmount)}
                       </strong>{' '}
                       · {formatStreamLabel(bono.stream)} · {bono.recordedBy}
+                      {bono.kind === 'bar'
+                        ? bono.handedOverToCashier
+                          ? language === 'am'
+                            ? ' · በባር የተረከበ'
+                            : ' · Handed over by Bar'
+                          : language === 'am'
+                          ? ' · ባር ላይ ያለ'
+                          : ' · Still held at Bar'
+                        : ''}
                       {bono.isCredit ? ` · Credit (${bono.creditParty})` : ''}
                     </div>
                   </div>
@@ -1161,17 +1146,6 @@ export const CashierModule: React.FC = () => {
               }`}
             >
               <span>{language === 'am' ? 'ያልተከፈሉ የዱቤ ሂሳቦች' : 'Pending Credit Settlements'}</span>
-              {unsettledCredits.length > 0 && (
-                <span
-                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
-                    transferSubTab === 'credits'
-                      ? 'bg-white text-[#D97706]'
-                      : 'bg-amber-100 text-amber-900'
-                  }`}
-                >
-                  {unsettledCredits.length}
-                </span>
-              )}
             </button>
           </div>
 
@@ -1184,8 +1158,8 @@ export const CashierModule: React.FC = () => {
                   <CreditCard className="w-5 h-5 text-[#D97706]" />
                   <h2 className="text-base font-bold text-slate-900">
                     {language === 'am'
-                      ? `ያልተከፈሉ የዱቤ ሂሳቦች (${unsettledCredits.length})`
-                      : `Pending Credit Settlements (${unsettledCredits.length})`}
+                      ? 'ያልተከፈሉ የዱቤ ሂሳቦች'
+                      : 'Pending Credit Settlements'}
                   </h2>
                 </div>
 
@@ -1412,8 +1386,8 @@ export const CashierModule: React.FC = () => {
                       </p>
                       <p className="mt-0.5 text-rose-800">
                         {language === 'am'
-                          ? 'መጀመሪያ አስተናጋጆችን ይዝጉ ወይም ካሪኦቨር ያረጋግጡ፤ ካልሆነ የባለቤት / ሥራ አስኪያጅ / አድሚኒስትሬሽን ማረጋገጫ እና ምክንያት ያስገቡ።'
-                          : 'Settle waiters and confirm pending carryovers before handover, or authorize an Owner / Manager / Administration override with a logged reason.'}
+                          ? 'መጀመሪያ አስተናጋጆችን ይዝጉ ወይም ካሪኦቨር ያረጋግጡ፤ ካልሆነ የባለቤት / ሥራ አስኪያጅ ማረጋገጫ እና ምክንያት ያስገቡ።'
+                          : 'Settle waiters and confirm pending carryovers before handover, or authorize an Owner / Manager override with a logged reason.'}
                       </p>
                     </div>
                   </div>
@@ -1424,7 +1398,7 @@ export const CashierModule: React.FC = () => {
                           type="text"
                           value={overrideUsername}
                           onChange={(e) => setOverrideUsername(e.target.value)}
-                          placeholder={language === 'am' ? 'የባለቤት/አድሚን Username' : 'Owner / Manager / Admin Username'}
+                          placeholder={language === 'am' ? 'የባለቤት / ሥራ አስኪያጅ ስም' : 'Owner / Manager Username'}
                           className="px-3 py-2 bg-white border border-rose-300 rounded-lg text-xs"
                         />
                         <input

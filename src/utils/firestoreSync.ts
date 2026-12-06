@@ -146,6 +146,9 @@ export function toSystemUserPayload(u: SystemUser, ownerUid: string, isCreate = 
     phone: clip(u.phone, LIMITS.PHONE, ''),
     role: u.role,
     ...(u.pinCode !== undefined ? { pinCode: clip(u.pinCode, LIMITS.PIN, '') } : {}),
+    ...(typeof u.mustChangePassword === 'boolean'
+      ? { mustChangePassword: u.mustChangePassword }
+      : {}),
     active: Boolean(u.active),
     ...(Array.isArray(u.customModules) ? { customModules: u.customModules.slice(0, 10) } : {}),
     ...(u.customPermissions ? { customPermissions: u.customPermissions } : {}),
@@ -512,6 +515,9 @@ export function toBarSalePayload(s: BarSale, ownerUid: string, isCreate = true) 
     ...(s.creditParty ? { creditParty: clip(s.creditParty, LIMITS.NAME) } : {}),
     ...(typeof s.creditSettled === 'boolean' ? { creditSettled: s.creditSettled } : {}),
     ...(s.cashierStatus ? { cashierStatus: s.cashierStatus } : {}),
+    ...(typeof s.handedOverToCashier === 'boolean' ? { handedOverToCashier: s.handedOverToCashier } : {}),
+    ...(s.handedOverAt ? { handedOverAt: clip(s.handedOverAt, 40) } : {}),
+    ...(s.handedOverBy ? { handedOverBy: clip(s.handedOverBy, LIMITS.NAME) } : {}),
     ...(s.syncedBy ? { syncedBy: clip(s.syncedBy, LIMITS.NAME) } : {}),
     ...(s.syncedAt ? { syncedAt: clip(s.syncedAt, 40) } : {}),
     ...(typeof s.voided === 'boolean' ? { voided: s.voided } : {}),
@@ -816,6 +822,108 @@ async function deleteCollectionDocs(colNames: string[], workspaceOwnerUid: strin
     await commitBatchedOps(deleteOps, `delete-${colNames.join(',')}`);
   }
   return deleteOps.length;
+}
+
+export async function purgeNonOwnerStaffFromFirestore(
+  workspaceOwnerUid: string
+): Promise<{ deletedDocs: number }> {
+  const uid = sanitizeId(workspaceOwnerUid);
+  const ops: Array<(batch: WriteBatch) => void> = [];
+
+  try {
+    const usersSnap = await getDocs(buildScopedQuery('system_users', uid));
+    for (const d of usersSnap.docs) {
+      const role = String(d.data()?.role ?? '');
+      if (role !== 'owner' && role !== 'manager') {
+        ops.push((batch) => batch.delete(d.ref));
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  try {
+    const grantsSnap = await getDocs(
+      query(collection(db, 'user_grants'), where('workspaceOwnerUid', '==', uid))
+    );
+    for (const d of grantsSnap.docs) {
+      const role = String(d.data()?.role ?? '');
+      const email = String(d.data()?.email ?? d.id ?? '');
+      if (role !== 'owner' && role !== 'manager' && !isBootstrappedAdminEmail(email)) {
+        ops.push((batch) => batch.delete(d.ref));
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  const keptEmployeeIds = new Set<string>();
+  try {
+    const empSnap = await getDocs(buildScopedQuery('employees', uid));
+    for (const d of empSnap.docs) {
+      const id = String(d.data()?.id ?? d.id);
+      const title = String(d.data()?.roleTitle ?? '').trim().toLowerCase();
+      if (id === 'emp-samuel' || title === 'owner' || title === 'hotel manager' || title === 'manager') {
+        keptEmployeeIds.add(id);
+      } else {
+        ops.push((batch) => batch.delete(d.ref));
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  try {
+    const loansSnap = await getDocs(buildScopedQuery('loans', uid));
+    for (const d of loansSnap.docs) {
+      const empId = String(d.data()?.employeeId ?? '');
+      if (d.id === 'loan-seed-1' || !keptEmployeeIds.has(empId)) {
+        ops.push((batch) => batch.delete(d.ref));
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  try {
+    const paySnap = await getDocs(buildScopedQuery('payroll_runs', uid));
+    for (const d of paySnap.docs) {
+      const lines = Array.isArray(d.data()?.lines)
+        ? (d.data()?.lines as Array<{ employeeId?: string }>)
+        : [];
+      const hasRemovedEmployee = lines.some(
+        (l) => l?.employeeId && !keptEmployeeIds.has(String(l.employeeId))
+      );
+      if (d.id === 'pay-seed-1' || hasRemovedEmployee) {
+        ops.push((batch) => batch.delete(d.ref));
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  try {
+    const rpSnap = await getDocs(buildScopedQuery('role_permissions', uid));
+    for (const d of rpSnap.docs) {
+      const role = String(d.data()?.role ?? d.id);
+      if (role !== 'owner' && role !== 'manager') {
+        ops.push((batch) =>
+          batch.update(d.ref, {
+            passwordCustomized: false,
+            passwordHash: '',
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  if (ops.length > 0) {
+    await commitBatchedOps(ops, 'purge-non-owner-staff');
+  }
+  return { deletedDocs: ops.length };
 }
 
 export async function syncUserGrantToFirestore(
@@ -1201,13 +1309,23 @@ async function runEnsureUserProfileAndWorkspace(
           await updateDoc(metaRef, {
             catalogHydrated: false,
             demoPurgedV2: true,
+            staffPurgedV3: true,
             updatedAt: serverTimestamp(),
           });
           catalogHydrated = await seedCleanCatalogIfEmpty(workspaceOwnerUid, metaRef);
-        } else if (!metaData?.catalogAutoSeededV1) {
-          catalogHydrated = await seedCleanCatalogIfEmpty(workspaceOwnerUid, metaRef);
         } else {
-          await seedPosMenuIfEmpty(workspaceOwnerUid);
+          if (!metaData?.catalogAutoSeededV1) {
+            catalogHydrated = await seedCleanCatalogIfEmpty(workspaceOwnerUid, metaRef);
+          } else {
+            await seedPosMenuIfEmpty(workspaceOwnerUid);
+          }
+          if (!metaData?.staffPurgedV3) {
+            await purgeNonOwnerStaffFromFirestore(workspaceOwnerUid);
+            await updateDoc(metaRef, {
+              staffPurgedV3: true,
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
 
         // Ensure all system_users with valid emails have active/synced user_grants
@@ -1468,6 +1586,7 @@ export async function seedDatabaseToFirestore(
       catalogHydrated: Boolean(dataset.catalogHydrated),
       catalogAutoSeededV1: true,
       demoPurgedV2: true,
+      staffPurgedV3: true,
       hotelName: 'Sidama Rediet Hotel',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),

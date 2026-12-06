@@ -96,9 +96,7 @@
       "canUpdateKdsBar": false,
       "canVoidOrDiscountWithoutApproval": false
     },
-    "passwordCustomized": false,
-    "updatedAt": "2026-12-05T13:53:51.941Z",
-    "updatedBy": "Kidist Zenebe"
+    "passwordCustomized": false
   },
   {
     "id": "storekeeper",
@@ -164,10 +162,7 @@
       "canUpdateKdsBar": true,
       "canVoidOrDiscountWithoutApproval": false
     },
-    "passwordCustomized": true,
-    "passwordHash": "scrypt:5e568bf8ead1d0712d3d7b299317e308:f8383e4dee6499f92f7ea77fbb7614384c9da3a019501d5dce5b1470eda8b66f66fa07564374685144fb2bddb4d105e8f89e383f3db1446200213b0fe7de19a1",
-    "updatedAt": "2026-12-04T09:23:46.491Z",
-    "updatedBy": "Kidist Zenebe"
+    "passwordCustomized": false
   },
   {
     "id": "kitchen",
@@ -240,9 +235,9 @@
     "role": "audit",
     "label": "Administration / Audit",
     "amharicLabel": "አድሚኒስትሬሽን / ኦዲት",
-    "active": true,
+    "active": false,
     "modules": [
-      "audit"
+      "owner_manager"
     ],
     "capabilities": {
       "canManageUsers": true,
@@ -273,9 +268,9 @@
     "role": "itadmin",
     "label": "System Admin",
     "amharicLabel": "ሲስተም አድሚን",
-    "active": true,
+    "active": false,
     "modules": [
-      "audit"
+      "owner_manager"
     ],
     "capabilities": {
       "canManageUsers": true,
