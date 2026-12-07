@@ -518,6 +518,7 @@ export function toBarSalePayload(s: BarSale, ownerUid: string, isCreate = true) 
     ...(typeof s.handedOverToCashier === 'boolean' ? { handedOverToCashier: s.handedOverToCashier } : {}),
     ...(s.handedOverAt ? { handedOverAt: clip(s.handedOverAt, 40) } : {}),
     ...(s.handedOverBy ? { handedOverBy: clip(s.handedOverBy, LIMITS.NAME) } : {}),
+    ...(s.handoverId ? { handoverId: sanitizeId(s.handoverId) } : {}),
     ...(s.syncedBy ? { syncedBy: clip(s.syncedBy, LIMITS.NAME) } : {}),
     ...(s.syncedAt ? { syncedAt: clip(s.syncedAt, 40) } : {}),
     ...(typeof s.voided === 'boolean' ? { voided: s.voided } : {}),
@@ -596,6 +597,31 @@ export function toBonoHandoverPayload(entry: BonoHandoverEntry, ownerUid: string
     bonoQuantity: Math.max(0, Math.floor(Number(entry.bonoQuantity) || 0)),
     bonoValue: Math.max(0, Number(entry.bonoValue) || 0),
     denominations: sanitizedDenoms && sanitizedDenoms.length > 0 ? sanitizedDenoms : undefined,
+    ...(entry.sourceSaleIds
+      ? { sourceSaleIds: entry.sourceSaleIds.slice(0, 400).map(sanitizeId) }
+      : {}),
+    ...(entry.sourceHandoverAllocations
+      ? {
+          sourceHandoverAllocations: entry.sourceHandoverAllocations.slice(0, 60).map((allocation) => ({
+            handoverId: sanitizeId(allocation.handoverId),
+            amount: Math.max(0, Number(allocation.amount) || 0),
+          })),
+        }
+      : {}),
+    ...(typeof entry.availableCash === 'number'
+      ? { availableCash: Math.max(0, Number(entry.availableCash) || 0) }
+      : {}),
+    ...(entry.stockDeductions
+      ? {
+          stockDeductions: entry.stockDeductions.slice(0, 60).map((line) => ({
+            itemId: sanitizeId(line.itemId),
+            itemName: clip(line.itemName, LIMITS.LONG_NAME, 'Bar stock item'),
+            unit: clip(line.unit, 40, 'Unit'),
+            quantity: Math.max(0, Number(line.quantity) || 0),
+            totalValue: Math.max(0, Number(line.totalValue) || 0),
+          })),
+        }
+      : {}),
     startingCash: typeof entry.startingCash === 'number' ? Math.max(0, entry.startingCash) : undefined,
     returnedUnusedQuantity:
       typeof entry.returnedUnusedQuantity === 'number' ? Math.max(0, entry.returnedUnusedQuantity) : undefined,

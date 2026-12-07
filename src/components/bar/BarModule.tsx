@@ -85,6 +85,7 @@ export const BarModule: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [isCreditSale, setIsCreditSale] = useState(false);
   const [creditParty, setCreditParty] = useState('');
+  const [handoverCountedAmount, setHandoverCountedAmount] = useState('');
 
   // Void Bar Bono modal
   const [voidTarget, setVoidTarget] = useState<BarSale | null>(null);
@@ -185,6 +186,38 @@ export const BarModule: React.FC = () => {
       unsubmittedTotal,
     };
   }, [db.barSales, todayISO]);
+
+  const submitBarmanHandover = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busyKey !== null) return;
+    const countedBonoAmount = Number(handoverCountedAmount);
+    if (handoverCountedAmount.trim() === '' || !Number.isFinite(countedBonoAmount) || countedBonoAmount < 0) {
+      setFeedback({
+        ok: false,
+        text:
+          language === 'am'
+            ? 'በእጅ ያለውን ጠቅላላ የቦኖ መጠን ያስገቡ።'
+            : 'Enter the total Bono amount physically counted in hand.',
+      });
+      return;
+    }
+
+    setBusyKey('handover-all');
+    try {
+      const result = await handoverBarBonosToCashier({ countedBonoAmount });
+      setFeedback({
+        ok: result.ok,
+        text: result.ok
+          ? language === 'am'
+            ? `${result.count ?? 0} ቦኖዎች (${formatETB(result.totalAmount ?? 0)}) ለካሸር ማረጋገጫ ተልከዋል። የተጠበቀው መጠን ${formatETB(result.expectedAmount ?? 0)} ነው።`
+            : `${result.count ?? 0} Bono(s) (${formatETB(result.totalAmount ?? 0)}) submitted for Cashier authorization. Expected sales: ${formatETB(result.expectedAmount ?? 0)}.`
+          : result.error ?? 'Handover failed.',
+      });
+      if (result.ok) setHandoverCountedAmount('');
+    } finally {
+      window.setTimeout(() => setBusyKey(null), 350);
+    }
+  };
 
   const customerBottleEntries = useMemo(
     () =>
@@ -1019,35 +1052,32 @@ export const BarModule: React.FC = () => {
                   </p>
                 </div>
                 {todaySalesSummary.unsubmittedBonos.length > 0 && (
-                  <button
-                    type="button"
-                    disabled={todayLocked || busyKey !== null}
-                    onClick={() =>
-                      runLocked('handover-all', () => {
-                        const res = handoverBarBonosToCashier();
-                        setFeedback({
-                          ok: res.ok,
-                          text: res.ok
-                            ? language === 'am'
-                              ? `${res.count ?? 0} ቦኖዎች (${formatETB(
-                                  res.totalAmount ?? 0
-                                )}) ወደ ካሸር ተረክበዋል፤ ያልተረከበ ባላንስ ወደ 0.00 ETB ተመልሷል።`
-                              : `Handed over ${res.count ?? 0} collected bono(s) (${formatETB(
-                                  res.totalAmount ?? 0
-                                )}) to Cashier; unsubmitted balance reset to 0.00 ETB.`
-                            : res.error ?? 'Handover failed.',
-                        });
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#D97706] hover:bg-amber-700 text-white text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 no-print"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>
-                      {language === 'am'
-                        ? `የተሰበሰቡትን አስረክብ (${formatETB(todaySalesSummary.unsubmittedTotal)})`
-                        : `Hand Over Bonos (${formatETB(todaySalesSummary.unsubmittedTotal)})`}
-                    </span>
-                  </button>
+                  <form onSubmit={submitBarmanHandover} className="flex flex-wrap items-end gap-2">
+                    <label className="text-[11px] font-semibold text-slate-700">
+                      {language === 'am' ? 'በእጅ የተቆጠረ ቦኖ (ETB)' : 'Bono counted in hand (ETB)'}
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        required
+                        value={handoverCountedAmount}
+                        onChange={(event) => setHandoverCountedAmount(event.target.value)}
+                        className="mt-1 block w-44 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={todayLocked || busyKey !== null}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#D97706] hover:bg-amber-700 text-white text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 no-print"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>
+                        {language === 'am'
+                          ? `ለካሸር አስረክብ (${formatETB(todaySalesSummary.unsubmittedTotal)})`
+                          : `Submit to Cashier (${formatETB(todaySalesSummary.unsubmittedTotal)})`}
+                      </span>
+                    </button>
+                  </form>
                 )}
               </div>
               {todaySalesSummary.pendingCashier.length === 0 ? (

@@ -68,6 +68,7 @@ interface UnifiedBonoRow {
   cashierStatus: string;
   handedOverToCashier?: boolean;
   handedOverBy?: string;
+  handoverId?: string;
   isCredit?: boolean;
   creditParty?: string;
   voided?: boolean;
@@ -87,6 +88,7 @@ export const CashierModule: React.FC = () => {
     setActiveTaskId,
     syncKitchenBonoCashier,
     syncBarBonoCashier,
+    authorizeBarBonoHandover,
     voidKitchenBono,
     voidBarSale,
     addTransaction,
@@ -155,6 +157,32 @@ export const CashierModule: React.FC = () => {
       ).length,
     [db.bonoHandoverEntries, isMyCashierEntry]
   );
+  const pendingBarHandovers = useMemo(
+    () =>
+      (db.bonoHandoverEntries ?? []).filter(
+        (entry) =>
+          entry.eventType === 'bar_handover' &&
+          entry.status === 'PENDING_CASHIER_AUTH' &&
+          isMyCashierEntry(entry.cashierId)
+      ),
+    [db.bonoHandoverEntries, isMyCashierEntry, todayISO]
+  );
+  const authorizedBarHandoverBalance = useMemo(() => {
+    const authorized = (db.bonoHandoverEntries ?? []).filter(
+      (entry) =>
+        entry.eventType === 'bar_handover' &&
+        entry.status === 'AUTHORIZED' &&
+        entry.date === todayISO &&
+        isMyCashierEntry(entry.cashierId)
+    );
+    return {
+      count: authorized.length,
+      amount: authorized.reduce(
+        (sum, entry) => sum + (entry.availableCash ?? entry.collectedCash ?? 0),
+        0
+      ),
+    };
+  }, [db.bonoHandoverEntries, isMyCashierEntry, todayISO]);
 
   const unifiedBonos = useMemo<UnifiedBonoRow[]>(() => {
     const kitchenFamily: UnifiedBonoRow[] = db.kitchenBonos.map((b) => ({
@@ -188,6 +216,7 @@ export const CashierModule: React.FC = () => {
       cashierStatus: b.cashierStatus ?? 'Synced with Cashier',
       handedOverToCashier: b.handedOverToCashier,
       handedOverBy: b.handedOverBy,
+      handoverId: b.handoverId,
       isCredit: b.isCredit,
       creditParty: b.creditParty,
       voided: b.voided || b.cashierStatus === 'Voided',
@@ -530,6 +559,24 @@ export const CashierModule: React.FC = () => {
         setBonoCollectCredit(false);
         setBonoCreditParty('');
       }
+    } finally {
+      window.setTimeout(() => setBusyKey(null), 350);
+    }
+  };
+
+  const handleAuthorizeBarHandover = async (handoverId: string) => {
+    if (busyKey) return;
+    setBusyKey(`authorize-${handoverId}`);
+    try {
+      const result = await authorizeBarBonoHandover(handoverId);
+      setFeedback({
+        ok: result.ok,
+        text: result.ok
+          ? language === 'am'
+            ? 'የባር ርክክቡ ተፈቅዷል፤ ወደ ካሸር ሂሳብ ተጨምሯል።'
+            : 'Bar handover authorized and added to the Cashier reconciliation.'
+          : result.error ?? 'Unable to authorize the Bar handover.',
+      });
     } finally {
       window.setTimeout(() => setBusyKey(null), 350);
     }
@@ -1000,6 +1047,68 @@ export const CashierModule: React.FC = () => {
             </div>
           </div>
 
+          {(pendingBarHandovers.length > 0 || authorizedBarHandoverBalance.count > 0) && (
+            <section className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/60 p-4">
+              <div className="flex flex-wrap justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {language === 'am' ? 'ከባር የመጡ የርክክብ ጥያቄዎች' : 'Incoming Barman Shift Handovers'}
+                </h3>
+                <div className="text-xs font-bold text-emerald-800">
+                  {language === 'am' ? 'የተፈቀደ ቀሪ ቦኖ' : 'Authorized Bono balance'}:{' '}
+                  {formatETB(authorizedBarHandoverBalance.amount)}
+                </div>
+              </div>
+              {pendingBarHandovers.map((entry) => (
+                <article key={entry.id} className="rounded-lg border border-amber-200 bg-white p-3 space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 text-xs">
+                      <div className="font-bold text-slate-900">
+                        {entry.createdBy} · {formatETB(entry.collectedCash ?? 0)}{' '}
+                        {language === 'am' ? 'በእጅ የተቆጠረ ቦኖ' : 'counted Bono'}
+                      </div>
+                      <div className="text-slate-600">
+                        {language === 'am' ? 'የተጠበቀው ሽያጭ' : 'Expected sales'}:{' '}
+                        {formatETB(entry.expectedCash ?? 0)} · {entry.bonoQuantity}{' '}
+                        {language === 'am' ? 'ቦኖ' : 'Bonos'}
+                      </div>
+                      <div className="text-slate-600">{entry.date}</div>
+                      <div className="text-slate-500">
+                        {new Date(entry.createdAt).toLocaleString(language === 'am' ? 'am-ET' : 'en-ET')}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isDateLocked(entry.date) || Boolean(busyKey)}
+                      onClick={() => void handleAuthorizeBarHandover(entry.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#4D7C5B] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#3B6448] disabled:opacity-50 cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {language === 'am' ? 'ፍቀድ / ተቀበል' : 'Authorize / Receive'}
+                    </button>
+                  </div>
+                  {entry.stockDeductions && entry.stockDeductions.length > 0 && (
+                    <div className="border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                      <span className="font-semibold text-slate-700">
+                        {language === 'am' ? 'የተቀነሰ የመደርደሪያ ክምችት' : 'Sold stock deduction summary'}:
+                      </span>{' '}
+                      {entry.stockDeductions
+                        .map(
+                          (line) =>
+                            `${line.itemName} ${line.quantity} ${line.unit} (${formatETB(line.totalValue)})`
+                        )
+                        .join(' · ')}
+                    </div>
+                  )}
+                  {entry.variance !== 0 && (
+                    <div className="text-[11px] font-semibold text-amber-800">
+                      {language === 'am' ? 'የቆጠራ ልዩነት' : 'Count variance'}: {formatETB(entry.variance ?? 0)}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </section>
+          )}
+
           <div className="flex flex-wrap gap-1.5 no-print">
             {(
               [
@@ -1112,6 +1221,7 @@ export const CashierModule: React.FC = () => {
                       disabled={
                         todayLocked ||
                         busyKey === `sync-${bono.id}` ||
+                        (bono.kind === 'bar' && Boolean(bono.handoverId)) ||
                         (bono.kind === 'bar' && !bono.handedOverToCashier)
                       }
                       onClick={() => handleConfirmSync(bono)}

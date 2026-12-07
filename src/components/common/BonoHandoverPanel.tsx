@@ -229,11 +229,11 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
   }, [section]);
 
   const label = (en: string, am: string) => (language === 'am' ? am : en);
-  const runLocked = (key: string, fn: () => void) => {
+  const runLocked = async (key: string, fn: () => void | Promise<void>) => {
     if (busyAction) return;
     setBusyAction(key);
     try {
-      fn();
+      await fn();
     } finally {
       window.setTimeout(() => setBusyAction(null), 350);
     }
@@ -934,8 +934,8 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
       returnedPayload[String(line.bonoValue)] = parsed;
     }
 
-    runLocked('settle', () => {
-      const result = settleWaiterBonos({
+    void runLocked('settle', async () => {
+      const result = await settleWaiterBonos({
         date: today,
         waiterId: activeSettleWaiterId,
         returnedByDenomination: returnedPayload,

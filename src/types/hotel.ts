@@ -237,6 +237,7 @@ export interface BarSale {
   handedOverToCashier?: boolean;
   handedOverAt?: string;
   handedOverBy?: string;
+  handoverId?: string;
   syncedBy?: string;
   syncedAt?: string;
   voided?: boolean;
@@ -283,7 +284,8 @@ export type BonoHandoverEventType =
   | 'shift_rollover'
   | 'dropbox_count'
   | 'bono_exception'
-  | 'settlement';
+  | 'settlement'
+  | 'bar_handover';
 
 export type BonoHandoverStatus =
   | 'Pending Cashier Acceptance'
@@ -293,7 +295,9 @@ export type BonoHandoverStatus =
   | 'Rolled Over'
   | 'Verified'
   | 'Flagged'
-  | 'Settled';
+  | 'Settled'
+  | 'PENDING_CASHIER_AUTH'
+  | 'AUTHORIZED';
 
 export type BonoVarianceReason = 'Voided/Cancelled' | 'Shortage' | 'Over' | 'Pending Return';
 export type BonoStation = 'Bar' | 'Kitchen' | 'Jebena Buna';
@@ -332,6 +336,16 @@ export interface BonoHandoverEntry {
   bonoQuantity: number;
   bonoValue: number; // ETB per bono (or weighted average when multi-denomination)
   denominations?: BonoDenominationLine[];
+  sourceSaleIds?: string[];
+  sourceHandoverAllocations?: Array<{ handoverId: string; amount: number }>;
+  availableCash?: number;
+  stockDeductions?: Array<{
+    itemId: string;
+    itemName: string;
+    unit: string;
+    quantity: number;
+    totalValue: number;
+  }>;
   startingCash?: number;
   returnedUnusedQuantity?: number;
   usedBonos?: number;

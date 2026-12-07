@@ -18,11 +18,6 @@ interface StripCell {
   sublabel: string;
   tone?: 'gold' | 'sage' | 'neutral' | 'warn';
   statusIcon?: 'ok' | 'warn' | 'idle';
-  action?: {
-    label: string;
-    onClick: () => void;
-    disabled?: boolean;
-  };
 }
 
 export const WorkspaceLiveBalanceStrip: React.FC = () => {
@@ -31,29 +26,9 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
     activeModule,
     activeUser,
     language,
-    isDateLocked,
-    handoverBarBonosToCashier,
   } = useHotel();
-  const [handoverNotice, setHandoverNotice] = React.useState<{ ok: boolean; text: string } | null>(
-    null
-  );
   const todayISO = getTodayISO();
   const isAm = language === 'am';
-  const todayLocked = isDateLocked(todayISO);
-
-  const handleBarHandover = React.useCallback(() => {
-    const res = handoverBarBonosToCashier();
-    if (!res.ok) {
-      setHandoverNotice({ ok: false, text: res.error ?? 'Handover failed.' });
-      return;
-    }
-    setHandoverNotice({
-      ok: true,
-      text: isAm
-        ? `${res.count ?? 0} ቦኖዎች (${formatETB(res.totalAmount ?? 0)}) ወደ ካሸር ተረክበዋል — ያልተረከበ ባላንስ ወደ 0.00 ETB ተመልሷል።`
-        : `Handed over ${res.count ?? 0} bono(s) (${formatETB(res.totalAmount ?? 0)}) to Cashier — unsubmitted balance reset to 0.00 ETB.`,
-    });
-  }, [handoverBarBonosToCashier, isAm]);
 
   const strip = useMemo<{ title: string; cells: StripCell[] } | null>(() => {
     const entries = db.bonoHandoverEntries ?? [];
@@ -159,14 +134,6 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
                 : 'Reset to 0.00 ETB · All bonos handed over',
             tone: unsubmittedCount > 0 ? 'gold' : 'sage',
             statusIcon: unsubmittedCount === 0 ? 'ok' : undefined,
-            action:
-              unsubmittedCount > 0
-                ? {
-                    label: isAm ? 'ቦኖ አስረክብ' : 'Hand Over',
-                    onClick: handleBarHandover,
-                    disabled: todayLocked,
-                  }
-                : undefined,
           },
           {
             label: isAm ? 'የባር መደርደሪያ ጠቅላላ ዋጋ' : 'Bar Shelf Stock Value',
@@ -603,7 +570,7 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
     }
 
     return null;
-  }, [db, activeModule, activeUser, todayISO, isAm, todayLocked, handleBarHandover]);
+  }, [db, activeModule, activeUser, todayISO, isAm]);
 
   if (!strip) return null;
 
@@ -652,16 +619,6 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
                   )}
                   <span className="truncate">{cell.value}</span>
                 </div>
-                {cell.action && (
-                  <button
-                    type="button"
-                    disabled={cell.action.disabled}
-                    onClick={cell.action.onClick}
-                    className="px-2.5 py-1 bg-[#D97706] hover:bg-amber-700 text-white text-[11px] font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45"
-                  >
-                    {cell.action.label}
-                  </button>
-                )}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums truncate" title={cell.sublabel}>
                 {cell.sublabel}
@@ -670,25 +627,6 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
           );
         })}
       </div>
-      {handoverNotice && (
-        <div
-          role="status"
-          className={`px-3.5 py-2 border-t text-xs font-medium flex items-center justify-between gap-2 ${
-            handoverNotice.ok
-              ? 'bg-[#ECFDF5] border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
-          }`}
-        >
-          <span>{handoverNotice.text}</span>
-          <button
-            type="button"
-            onClick={() => setHandoverNotice(null)}
-            className="text-[11px] font-semibold underline cursor-pointer shrink-0"
-          >
-            {isAm ? 'ዝጋ' : 'Dismiss'}
-          </button>
-        </div>
-      )}
     </section>
   );
 };

@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { createSeedDatabase } from '../data/seedData';
 import {
   auth,
@@ -309,6 +309,9 @@ function getClientOpsRank(colKey: string, rec: Record<string, unknown>): number 
     return score;
   }
   if (colKey === 'bonoHandoverEntries') {
+    if (rec.eventType === 'bar_handover') {
+      return rec.status === 'AUTHORIZED' ? 3 : 1;
+    }
     let score = 1;
     if (rec.status === 'Verified' || rec.status === 'Settled') score = 3;
     else if (rec.status !== 'Pending Cashier Acceptance') score = 2;
@@ -934,12 +937,15 @@ interface HotelContextValue {
     isCredit?: boolean;
     creditParty?: string;
   }) => { ok: boolean; error?: string };
-  handoverBarBonosToCashier: () => {
+  handoverBarBonosToCashier: (payload: { countedBonoAmount: number }) => Promise<{
     ok: boolean;
     count?: number;
     totalAmount?: number;
+    expectedAmount?: number;
+    handoverId?: string;
     error?: string;
-  };
+  }>;
+  authorizeBarBonoHandover: (handoverId: string) => Promise<{ ok: boolean; error?: string }>;
   voidBarSale: (payload: {
     bonoId: string;
     reason: string;
@@ -993,7 +999,7 @@ interface HotelContextValue {
     returnedUnusedQuantity?: number;
     collectedCash: number;
     varianceReason?: BonoVarianceReason;
-  }) => { ok: boolean; error?: string };
+  }) => Promise<{ ok: boolean; error?: string }>;
   replenishWaiterBonos: (payload: {
     date: string;
     waiterId: string;
@@ -3087,6 +3093,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     : undefined,
                 handedOverAt: data.handedOverAt ? String(data.handedOverAt) : undefined,
                 handedOverBy: data.handedOverBy ? String(data.handedOverBy) : undefined,
+                handoverId: data.handoverId ? String(data.handoverId) : undefined,
                 syncedBy: data.syncedBy ? String(data.syncedBy) : undefined,
                 syncedAt: data.syncedAt ? String(data.syncedAt) : undefined,
                 voided: typeof data.voided === 'boolean' ? data.voided : undefined,
@@ -3225,6 +3232,26 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 bonoQuantity: Number(data.bonoQuantity ?? 0),
                 bonoValue: Number(data.bonoValue ?? 0),
                 denominations: parsedDenoms && parsedDenoms.length > 0 ? parsedDenoms : undefined,
+                sourceSaleIds: Array.isArray(data.sourceSaleIds)
+                  ? data.sourceSaleIds.map((id: unknown) => String(id))
+                  : undefined,
+                sourceHandoverAllocations: Array.isArray(data.sourceHandoverAllocations)
+                  ? data.sourceHandoverAllocations.map((allocation: Record<string, unknown>) => ({
+                      handoverId: String(allocation.handoverId ?? ''),
+                      amount: Number(allocation.amount ?? 0),
+                    }))
+                  : undefined,
+                availableCash:
+                  typeof data.availableCash === 'number' ? Number(data.availableCash) : undefined,
+                stockDeductions: Array.isArray(data.stockDeductions)
+                  ? data.stockDeductions.map((line: Record<string, unknown>) => ({
+                      itemId: String(line.itemId ?? ''),
+                      itemName: String(line.itemName ?? ''),
+                      unit: String(line.unit ?? ''),
+                      quantity: Number(line.quantity ?? 0),
+                      totalValue: Number(line.totalValue ?? 0),
+                    }))
+                  : undefined,
                 startingCash: typeof data.startingCash === 'number' ? data.startingCash : undefined,
                 returnedUnusedQuantity:
                   typeof data.returnedUnusedQuantity === 'number' ? data.returnedUnusedQuantity : undefined,
@@ -5950,6 +5977,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             : 'This Bar Bono has not been handed over to Cashier. Barman handover is required first.',
       };
     }
+    if (sale.handoverId) {
+      return {
+        ok: false,
+        error: 'This Bono belongs to a shift handover. Authorize the complete handover instead.',
+      };
+    }
     if (sale.cashierStatus === 'Synced with Cashier') {
       return { ok: false, error: 'Bar Bono already reconciled with Cashier.' };
     }
@@ -6068,19 +6101,25 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { ok: true };
   };
 
-  const handoverBarBonosToCashier: HotelContextValue['handoverBarBonosToCashier'] = () => {
+  const handoverBarBonosToCashier: HotelContextValue['handoverBarBonosToCashier'] = async ({
+    countedBonoAmount,
+  }) => {
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     if (!['barman', 'owner', 'manager'].includes(activeUser.role)) {
       return { ok: false, error: 'Only Barman, Owner, or Manager may submit a Bar handover.' };
     }
+    if (!Number.isFinite(countedBonoAmount) || countedBonoAmount < 0) {
+      return { ok: false, error: 'Enter a valid non-negative counted Bono amount.' };
+    }
     const today = getTodayISO();
+    if (isDateLocked(today)) return { ok: false, error: `Date ${today} is locked.` };
+
     const pending = db.barSales.filter(
-      (s) =>
-        s.date === today &&
-        !s.voided &&
-        s.cashierStatus !== 'Voided' &&
-        (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier' &&
-        !s.handedOverToCashier
+      (sale) =>
+        sale.date === today &&
+        !sale.voided &&
+        sale.cashierStatus === 'Pending Cashier' &&
+        !sale.handedOverToCashier
     );
     if (pending.length === 0) {
       return {
@@ -6088,72 +6127,295 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         error:
           prefs.language === 'am'
             ? 'ለማስረከብ የሚጠብቅ ያልተረከበ ቦኖ የለም።'
-            : 'No unsubmitted bonos collected from waiters waiting for handover.',
+            : 'No unsubmitted Bar Bonos are waiting for handover.',
       };
     }
-    const lockedDate = pending.find((s) => isDateLocked(s.date))?.date;
-    if (lockedDate) {
-      return {
-        ok: false,
-        error:
-          prefs.language === 'am'
-            ? `ቀኑ (${lockedDate}) በፋይናንስ ተቆልፏል።`
-            : `Date ${lockedDate} is locked after Finance handover. Ask Owner or Manager to unlock.`,
-      };
+    if (pending.length > 400) {
+      return { ok: false, error: 'Too many Bar Bonos for one atomic shift handover. Submit a smaller shift batch.' };
     }
 
+    const cashierRoleCfg = (db.rolePermissions ?? []).find((rp) => rp.role === 'cashier');
+    const cashier = db.users.find((user) => user.active && user.role === 'cashier') ??
+      (cashierRoleCfg?.active === false
+        ? undefined
+        : {
+            id: 'usr-cashier',
+            name: 'Cashier (Default Role)',
+            email: 'cashier@sidamarediethotel.et',
+            role: 'cashier' as const,
+            active: true,
+            username: cashierRoleCfg?.roleUsername || 'cashier',
+            phone: '',
+          });
+    if (!cashier) return { ok: false, error: 'No active Cashier is available to receive the handover.' };
+
+    const pendingIds = pending.map((sale) => sale.id);
     const nowIso = new Date().toISOString();
-    const pendingIds = new Set(pending.map((s) => s.id));
-    const totalAmount = round2(pending.reduce((sum, s) => sum + s.totalAmount, 0));
-    const count = pending.length;
-
+    const handoverId = nextUniqueId('bar-ho');
+    const expectedAmount = round2(pending.reduce((sum, sale) => sum + sale.totalAmount, 0));
+    const deductions = new Map<string, { itemId: string; itemName: string; unit: string; quantity: number; totalValue: number }>();
+    for (const sale of pending) {
+      const menu = db.menuItems.find((item) => item.id === sale.menuItemId);
+      for (const recipeLine of menu?.recipe ?? []) {
+        const inventory = db.inventory.find((item) => item.id === recipeLine.inventoryItemId);
+        if (!inventory) continue;
+        const quantity = round2(recipeLine.quantityPerUnit * sale.quantity);
+        const current = deductions.get(inventory.id) ?? {
+          itemId: inventory.id,
+          itemName: inventory.name,
+          unit: inventory.unit,
+          quantity: 0,
+          totalValue: 0,
+        };
+        current.quantity = round2(current.quantity + quantity);
+        current.totalValue = round2(current.totalValue + quantity * inventory.wacCost);
+        deductions.set(inventory.id, current);
+      }
+    }
+    const stockDeductions = Array.from(deductions.values()).sort((a, b) =>
+      a.itemName.localeCompare(b.itemName)
+    );
+    if (stockDeductions.length > 60) {
+      return { ok: false, error: 'The stock summary is too large for one handover. Split the shift batch.' };
+    }
+    const entry: BonoHandoverEntry = {
+      id: handoverId,
+      date: today,
+      eventType: 'bar_handover',
+      status: 'PENDING_CASHIER_AUTH',
+      cashierId: cashier.id,
+      cashierName: cashier.name,
+      cashierEmail: cashier.email.toLowerCase(),
+      bonoQuantity: pending.length,
+      bonoValue: pending.length ? round2(expectedAmount / pending.length) : 0,
+      sourceSaleIds: pendingIds,
+      stockDeductions,
+      expectedCash: expectedAmount,
+      collectedCash: round2(countedBonoAmount),
+      variance: round2(countedBonoAmount - expectedAmount),
+      station: 'Bar',
+      createdBy: activeUser.name,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
     const log = createAuditLog(
       'Bar',
       'UPDATE',
-      `Barman handed over ${count} collected bono(s) totaling ${totalAmount.toLocaleString()} ETB to Cashier; unsubmitted Bar balance reset to 0.00 ETB`
+      `${activeUser.name} submitted Bar shift handover ${handoverId}: ${pending.length} Bono(s), counted ${formatETB(countedBonoAmount)}, expected ${formatETB(expectedAmount)}. Shelf stock was already reduced at sale time.`
     );
 
-    setDb((prev) => ({
-      ...prev,
-      barSales: prev.barSales.map((b) =>
-        pendingIds.has(b.id)
-          ? {
-              ...b,
+    if (firebaseUser && workspaceOwnerUid) {
+      try {
+        await runTransaction(firestoreDb, async (transaction) => {
+          const lockRef = doc(firestoreDb, 'day_locks', sanitizeId(`lock-${today}`));
+          const saleRefs = pendingIds.map((id) => doc(firestoreDb, 'bar_sales', sanitizeId(id)));
+          const [lockSnap, ...saleSnaps] = await Promise.all([
+            transaction.get(lockRef),
+            ...saleRefs.map((ref) => transaction.get(ref)),
+          ]);
+          if (lockSnap.exists() && lockSnap.data().locked === true) {
+            throw new Error(`Date ${today} is locked.`);
+          }
+          const liveSales = saleSnaps.map((snap) => snap.data());
+          if (
+            liveSales.some(
+              (sale) =>
+                !sale ||
+                sale.date !== today ||
+                sale.voided === true ||
+                sale.cashierStatus !== 'Pending Cashier' ||
+                sale.handedOverToCashier === true
+            )
+          ) {
+            throw new Error('Some Bar Bonos changed before handover. Refresh and try again.');
+          }
+          transaction.set(
+            doc(firestoreDb, 'bono_handover_entries', sanitizeId(handoverId)),
+            toBonoHandoverPayload(entry, workspaceOwnerUid, true)
+          );
+          saleRefs.forEach((ref) =>
+            transaction.update(ref, {
               handedOverToCashier: true,
               handedOverAt: nowIso,
               handedOverBy: activeUser.name,
-              updatedAt: nowIso,
-            }
-          : b
-      ),
-      auditLogs: [log, ...prev.auditLogs],
-    }));
-
-    if (workspaceOwnerUid) {
-      persistFirestore(
-        [
-          ...pending.map(
-            (s) =>
-              (
-                b: Parameters<typeof fsWriteBundle>[0][number] extends (x: infer B) => void
-                  ? B
-                  : never
-              ) =>
-                b.update(doc(firestoreDb, 'bar_sales', sanitizeId(s.id)), {
-                  handedOverToCashier: true,
-                  handedOverAt: nowIso,
-                  handedOverBy: activeUser.name,
-                  updatedAt: serverTimestamp(),
-                })
-          ),
-          (b) =>
-            b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
-        ],
-        `bar_sales/handover-${count}`
-      );
+              handoverId,
+              updatedAt: serverTimestamp(),
+            })
+          );
+          transaction.set(
+            doc(firestoreDb, 'audit_logs', sanitizeId(log.id)),
+            toAuditPayload(log, workspaceOwnerUid)
+          );
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
     }
 
-    return { ok: true, count, totalAmount };
+    setDb((prev) => ({
+      ...prev,
+      barSales: prev.barSales.map((sale) =>
+        pendingIds.includes(sale.id)
+          ? {
+              ...sale,
+              handedOverToCashier: true,
+              handedOverAt: nowIso,
+              handedOverBy: activeUser.name,
+              handoverId,
+              updatedAt: nowIso,
+            }
+          : sale
+      ),
+      bonoHandoverEntries: [entry, ...prev.bonoHandoverEntries],
+      auditLogs: [log, ...prev.auditLogs],
+    }));
+    return {
+      ok: true,
+      count: pending.length,
+      totalAmount: round2(countedBonoAmount),
+      expectedAmount,
+      handoverId,
+    };
+  };
+
+  const authorizeBarBonoHandover: HotelContextValue['authorizeBarBonoHandover'] = async (
+    handoverId
+  ) => {
+    if (!isAuthenticated || activeUser.role !== 'cashier') {
+      return { ok: false, error: 'Sign in as Cashier to authorize a Bar handover.' };
+    }
+    const entry = db.bonoHandoverEntries.find(
+      (item) => item.id === handoverId && item.eventType === 'bar_handover'
+    );
+    if (!entry || entry.status !== 'PENDING_CASHIER_AUTH' || !matchesCashierEntry(entry.cashierId)) {
+      return { ok: false, error: 'Pending Bar handover not found or assigned to another Cashier.' };
+    }
+    if (isDateLocked(entry.date)) return { ok: false, error: `Date ${entry.date} is locked.` };
+    const saleIds = entry.sourceSaleIds ?? [];
+    if (saleIds.length === 0 || saleIds.length > 400) {
+      return { ok: false, error: 'Bar handover has no valid Bono details.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const transactionId = (entry.collectedCash ?? 0) > 0 ? nextUniqueId('tx-bar-ho') : undefined;
+    const receipt: FinancialTransaction | null = transactionId
+      ? {
+          id: transactionId,
+          date: entry.date,
+          type: 'income',
+          category: 'Bar Sales',
+          description: `Bar shift handover ${handoverId} (${saleIds.length} Bono(s); expected ${formatETB(entry.expectedCash ?? 0)})`,
+          amount: round2(entry.collectedCash ?? 0),
+          paymentMethod: 'Cash',
+          referenceNo: `BAR-HO-${sanitizeId(handoverId).slice(-32)}`,
+          status: 'Approved',
+          recordedBy: activeUser.name,
+          approvedBy: activeUser.name,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }
+      : null;
+    const authorizedEntry: BonoHandoverEntry = {
+      ...entry,
+      status: 'AUTHORIZED',
+      acceptedBy: activeUser.name,
+      acceptedAt: nowIso,
+      ...(transactionId ? { transactionId } : {}),
+      availableCash: round2(entry.collectedCash ?? 0),
+      updatedAt: nowIso,
+    };
+    const log = createAuditLog(
+      'Cashier',
+      'APPROVE',
+      `${activeUser.name} authorized Bar handover ${handoverId} for ${formatETB(entry.collectedCash ?? 0)}.`
+    );
+
+    if (firebaseUser && workspaceOwnerUid) {
+      try {
+        await runTransaction(firestoreDb, async (transaction) => {
+          const entryRef = doc(firestoreDb, 'bono_handover_entries', sanitizeId(handoverId));
+          const lockRef = doc(firestoreDb, 'day_locks', sanitizeId(`lock-${entry.date}`));
+          const saleRefs = saleIds.map((id) => doc(firestoreDb, 'bar_sales', sanitizeId(id)));
+          const [entrySnap, lockSnap, ...saleSnaps] = await Promise.all([
+            transaction.get(entryRef),
+            transaction.get(lockRef),
+            ...saleRefs.map((ref) => transaction.get(ref)),
+          ]);
+          if (!entrySnap.exists() || entrySnap.data().status !== 'PENDING_CASHIER_AUTH') {
+            throw new Error('This Bar handover has already been authorized or is no longer pending.');
+          }
+          if (lockSnap.exists() && lockSnap.data().locked === true) {
+            throw new Error(`Date ${entry.date} is locked.`);
+          }
+          if (
+            saleSnaps.some((snap) => {
+              const sale = snap.data();
+              return (
+                !sale ||
+                sale.handoverId !== handoverId ||
+                sale.handedOverToCashier !== true ||
+                sale.cashierStatus !== 'Pending Cashier' ||
+                sale.voided === true
+              );
+            })
+          ) {
+            throw new Error('The handover Bono list changed. Ask the Barman to review and resubmit.');
+          }
+          transaction.update(entryRef, {
+            status: 'AUTHORIZED',
+            acceptedBy: activeUser.name,
+            acceptedAt: nowIso,
+            transactionId,
+            availableCash: round2(entry.collectedCash ?? 0),
+            updatedAt: serverTimestamp(),
+          });
+          saleRefs.forEach((ref) =>
+            transaction.update(ref, {
+              cashierStatus: 'Synced with Cashier',
+              syncedBy: activeUser.name,
+              syncedAt: nowIso,
+              ...(transactionId ? { transactionId } : {}),
+              updatedAt: serverTimestamp(),
+            })
+          );
+          if (receipt) {
+            transaction.set(
+              doc(firestoreDb, 'transactions', sanitizeId(receipt.id)),
+              toTransactionPayload(receipt, workspaceOwnerUid, true)
+            );
+          }
+          transaction.set(
+            doc(firestoreDb, 'audit_logs', sanitizeId(log.id)),
+            toAuditPayload(log, workspaceOwnerUid)
+          );
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
+    const saleIdSet = new Set(saleIds);
+    setDb((prev) => ({
+      ...prev,
+      bonoHandoverEntries: prev.bonoHandoverEntries.map((item) =>
+        item.id === handoverId ? authorizedEntry : item
+      ),
+      barSales: prev.barSales.map((sale) =>
+        saleIdSet.has(sale.id)
+          ? {
+              ...sale,
+              cashierStatus: 'Synced with Cashier',
+              syncedBy: activeUser.name,
+              syncedAt: nowIso,
+              ...(transactionId ? { transactionId } : {}),
+              updatedAt: nowIso,
+            }
+          : sale
+      ),
+      transactions: receipt ? [receipt, ...prev.transactions] : prev.transactions,
+      auditLogs: [log, ...prev.auditLogs],
+    }));
+    return { ok: true };
   };
 
   const voidBarSale: HotelContextValue['voidBarSale'] = ({ bonoId, reason }) => {
@@ -6699,7 +6961,23 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
     setDb((prev) => ({
       ...prev,
-      bonoHandoverEntries: [entry, ...prev.bonoHandoverEntries],
+      bonoHandoverEntries: [
+        entry,
+        ...prev.bonoHandoverEntries.map((handover) => {
+          const allocation = sourceHandoverAllocations.find(
+            (item) => item.handoverId === handover.id
+          );
+          return allocation
+            ? {
+                ...handover,
+                availableCash: round2(
+                  (handover.availableCash ?? handover.collectedCash ?? 0) - allocation.amount
+                ),
+                updatedAt: nowIso,
+              }
+            : handover;
+        }),
+      ],
       auditLogs: [log, ...prev.auditLogs],
     }));
     if (workspaceOwnerUid) {
@@ -6851,7 +7129,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { ok: true };
   };
 
-  const settleWaiterBonos: HotelContextValue['settleWaiterBonos'] = ({
+  const settleWaiterBonos: HotelContextValue['settleWaiterBonos'] = async ({
     date,
     waiterId,
     returnedByDenomination,
@@ -6928,6 +7206,47 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Choose a variance reason before settling.' };
     }
 
+    const allocateAuthorizedHandoverCash = (
+      entries: BonoHandoverEntry[]
+    ): Array<{ handoverId: string; amount: number }> | null => {
+      let remaining = collected;
+      const allocations: Array<{ handoverId: string; amount: number }> = [];
+      const availableHandovers = entries
+        .filter(
+          (item) =>
+            item.eventType === 'bar_handover' &&
+            item.status === 'AUTHORIZED' &&
+            item.date === date &&
+            matchesCashierEntry(item.cashierId)
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      if (remaining === 0) {
+        return availableHandovers.length > 0
+          ? [{ handoverId: availableHandovers[0].id, amount: 0 }]
+          : null;
+      }
+      for (const handover of availableHandovers) {
+        if (remaining <= 0) break;
+        const available = round2(handover.availableCash ?? handover.collectedCash ?? 0);
+        const amount = round2(Math.min(remaining, available));
+        if (amount > 0) {
+          allocations.push({ handoverId: handover.id, amount });
+          remaining = round2(remaining - amount);
+        }
+      }
+      return remaining <= 0 ? allocations : null;
+    };
+    const sourceHandoverAllocations = allocateAuthorizedHandoverCash(db.bonoHandoverEntries);
+    if (!sourceHandoverAllocations) {
+      return {
+        ok: false,
+        error: 'Collected cash exceeds the available authorized Bar handover Bono balance.',
+      };
+    }
+    if (sourceHandoverAllocations.length > 60) {
+      return { ok: false, error: 'Too many handovers are needed for one atomic waiter settlement.' };
+    }
+
     const nowIso = new Date().toISOString();
     const entryId = nextUniqueId('bho');
     const txId = collected > 0 ? nextUniqueId('tx') : undefined;
@@ -6972,6 +7291,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       bonoQuantity: totalIssued,
       bonoValue: weightedBonoValue,
       denominations: settlementLines,
+      sourceHandoverAllocations,
       returnedUnusedQuantity: totalReturned,
       usedBonos: totalUsed,
       expectedCash: totalExpectedCash,
@@ -6991,6 +7311,106 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `${activeUser.name} settled waiter ${waiter.name}: used [${salesBreakdown || '0'}], returned [${returnedBreakdown || '0'}]; expected ${formatETB(totalExpectedCash)}, collected ${formatETB(collected)}, variance ${formatETB(variance)}${variance !== 0 && varianceReason ? ` (${varianceReason})` : ''}.`
     );
 
+    if (firebaseUser && workspaceOwnerUid) {
+      try {
+        await runTransaction(firestoreDb, async (transaction) => {
+          const lockRef = doc(firestoreDb, 'day_locks', sanitizeId(`lock-${date}`));
+          const [lockSnap, ledgerSnap] = await Promise.all([
+            transaction.get(lockRef),
+            transaction.get(buildScopedQuery('bono_handover_entries', workspaceOwnerUid)),
+          ]);
+          if (lockSnap.exists() && lockSnap.data().locked === true) {
+            throw new Error(`Date ${date} is locked.`);
+          }
+          const currentEntries: BonoHandoverEntry[] = ledgerSnap.docs.map((snapshot) => {
+            const data = snapshot.data();
+            return {
+              id: String(data.id ?? snapshot.id),
+              date: String(data.date ?? ''),
+              eventType: data.eventType as BonoHandoverEntry['eventType'],
+              status: data.status as BonoHandoverEntry['status'],
+              cashierId: String(data.cashierId ?? ''),
+              collectedCash:
+                typeof data.collectedCash === 'number' ? data.collectedCash : undefined,
+              availableCash:
+                typeof data.availableCash === 'number' ? data.availableCash : undefined,
+              waiterId: data.waiterId ? String(data.waiterId) : undefined,
+              targetWaiterId: data.targetWaiterId ? String(data.targetWaiterId) : undefined,
+              bonoQuantity: Number(data.bonoQuantity ?? 0),
+              bonoValue: Number(data.bonoValue ?? 0),
+              denominations: Array.isArray(data.denominations)
+                ? normalizeDenominationLines(data.denominations)
+                : undefined,
+              returnedUnusedQuantity:
+                typeof data.returnedUnusedQuantity === 'number'
+                  ? data.returnedUnusedQuantity
+                  : undefined,
+              createdBy: String(data.createdBy ?? ''),
+              createdAt:
+                data.createdAt && typeof data.createdAt.toDate === 'function'
+                  ? data.createdAt.toDate().toISOString()
+                  : String(data.createdAt ?? ''),
+            } satisfies BonoHandoverEntry;
+          });
+          const currentHeld = computeWaiterBonoStockByDenom(
+            currentEntries,
+            matchesCashierEntry,
+            waiterId
+          );
+          if (
+            currentHeld.size !== heldByDenom.size ||
+            Array.from(heldByDenom.entries()).some(
+              ([value, quantity]) => currentHeld.get(value) !== quantity
+            )
+          ) {
+            throw new Error('Waiter Bono balance changed. Refresh the settlement form and try again.');
+          }
+          const currentAllocations = allocateAuthorizedHandoverCash(currentEntries);
+          if (
+            !currentAllocations ||
+            currentAllocations.length !== sourceHandoverAllocations.length ||
+            currentAllocations.some(
+              (allocation, index) =>
+                allocation.handoverId !== sourceHandoverAllocations[index]?.handoverId ||
+                allocation.amount !== sourceHandoverAllocations[index]?.amount
+            )
+          ) {
+            throw new Error('Authorized Bar Bono balance changed. Refresh and retry the settlement.');
+          }
+
+          transaction.set(
+            doc(firestoreDb, 'bono_handover_entries', sanitizeId(entry.id)),
+            toBonoHandoverPayload(entry, workspaceOwnerUid, true)
+          );
+          transaction.set(
+            doc(firestoreDb, 'audit_logs', sanitizeId(log.id)),
+            toAuditPayload(log, workspaceOwnerUid)
+          );
+          if (settlementTx) {
+            transaction.set(
+              doc(firestoreDb, 'transactions', sanitizeId(settlementTx.id)),
+              toTransactionPayload(settlementTx, workspaceOwnerUid, true)
+            );
+          }
+          for (const allocation of currentAllocations ?? []) {
+            const handover = currentEntries.find((item) => item.id === allocation.handoverId);
+            if (!handover) throw new Error('Authorized Bar handover record is missing.');
+            transaction.update(
+              doc(firestoreDb, 'bono_handover_entries', sanitizeId(handover.id)),
+              {
+                availableCash: round2(
+                  (handover.availableCash ?? handover.collectedCash ?? 0) - allocation.amount
+                ),
+                updatedAt: serverTimestamp(),
+              }
+            );
+          }
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
     setDb((prev) => ({
       ...prev,
       bonoHandoverEntries: [entry, ...prev.bonoHandoverEntries],
@@ -6998,26 +7418,6 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       auditLogs: [log, ...prev.auditLogs],
     }));
 
-    if (workspaceOwnerUid) {
-      const ops: Parameters<typeof fsWriteBundle>[0] = [
-        (batch) =>
-          batch.set(
-            doc(firestoreDb, 'bono_handover_entries', entry.id),
-            toBonoHandoverPayload(entry, workspaceOwnerUid, true)
-          ),
-        (batch) =>
-          batch.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
-      ];
-      if (settlementTx) {
-        ops.push((batch) =>
-          batch.set(
-            doc(firestoreDb, 'transactions', settlementTx.id),
-            toTransactionPayload(settlementTx, workspaceOwnerUid, true)
-          )
-        );
-      }
-      persistFirestore(ops, `bono_handover_entries/${entry.id}`);
-    }
     return { ok: true };
   };
 
@@ -9989,6 +10389,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         recordBarSale,
         syncBarBonoCashier,
         handoverBarBonosToCashier,
+        authorizeBarBonoHandover,
         voidBarSale,
         recordKitchenBono,
         syncKitchenBonoCashier,

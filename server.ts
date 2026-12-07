@@ -2448,6 +2448,9 @@ async function createApp() {
       return score;
     }
     if (colKey === 'bonoHandoverEntries') {
+      if (rec.eventType === 'bar_handover') {
+        return rec.status === 'AUTHORIZED' ? 3 : 1;
+      }
       let score = 1;
       if (rec.status === 'Verified' || rec.status === 'Settled') score = 3;
       else if (rec.status !== 'Pending Cashier Acceptance') score = 2;
