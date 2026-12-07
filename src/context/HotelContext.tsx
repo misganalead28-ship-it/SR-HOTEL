@@ -123,6 +123,7 @@ import {
 } from '../utils/firestoreSync';
 import { computePayrollLine, round2 } from '../utils/payrollTax';
 import {
+  ACTIVE_UI_ROLES,
   buildDefaultRolePermissionConfigs,
   DEFAULT_ROLE_PASSWORDS,
   DEFAULT_ROLE_USERNAMES,
@@ -253,6 +254,202 @@ function saveLocalOpsCache(state: HotelDatabase): void {
   } catch {
     // ignore storage errors
   }
+}
+
+let clientUniqueSeq = 0;
+function nextUniqueId(prefix: string): string {
+  clientUniqueSeq = (clientUniqueSeq + 1) % 100000;
+  return sanitizeId(
+    `${prefix}-${Date.now().toString(36)}-${clientUniqueSeq.toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 6)}`
+  );
+}
+
+function getClientOpsRank(colKey: string, rec: Record<string, unknown>): number {
+  if (colKey === 'storePurchases') return rec.status === 'Received' ? 2 : 1;
+  if (colKey === 'requisitions') {
+    if (rec.status === 'Received' || rec.status === 'Rejected') return 3;
+    if (rec.status === 'Issued') return 2;
+    return 1;
+  }
+  if (colKey === 'storeReconciliations') return rec.status === 'Reconciled' ? 2 : 1;
+  if (colKey === 'cashierHandovers') return rec.status === 'Received by Finance' ? 2 : 1;
+  if (colKey === 'financeSubmissions') return rec.status === 'Acknowledged by Owner' ? 2 : 1;
+  if (colKey === 'barSales') {
+    if (rec.voided === true || rec.cashierStatus === 'Voided') return 4;
+    if (rec.cashierStatus === 'Synced with Cashier') return 3;
+    if (rec.handedOverToCashier === true) return 2;
+    return 1;
+  }
+  if (colKey === 'kitchenBonos') {
+    if (rec.voided === true || rec.cashierStatus === 'Voided') return 3;
+    if (rec.cashierStatus === 'Synced with Cashier') return 2;
+    return 1;
+  }
+  if (colKey === 'bills') {
+    if (rec.status === 'Voided') return 4;
+    if (rec.status === 'Paid') return 3;
+    if (rec.status === 'Bill Requested') return 2;
+    return 1;
+  }
+  if (colKey === 'orders') {
+    const items = Array.isArray(rec.items) ? (rec.items as Array<{ status?: string }>) : [];
+    return items.reduce((sum, it) => {
+      if (it?.status === 'Voided') return sum + 4;
+      if (it?.status === 'Ready') return sum + 3;
+      if (it?.status === 'Preparing') return sum + 2;
+      return sum + 1;
+    }, 1);
+  }
+  if (colKey === 'bottleReturns') {
+    let score = rec.returnStatus === 'Full Return' ? 3 : rec.returnStatus === 'Partial Return' ? 2 : 1;
+    if (rec.status === 'Confirmed') score += 0.5;
+    score += Math.min(0.49, (Number(rec.returnedQty ?? 0) || 0) / 100000);
+    return score;
+  }
+  if (colKey === 'bonoHandoverEntries') {
+    let score = 1;
+    if (rec.status === 'Verified' || rec.status === 'Settled') score = 3;
+    else if (rec.status !== 'Pending Cashier Acceptance') score = 2;
+    if (rec.carryoverAccepted === true) score += 0.5;
+    return score;
+  }
+  if (colKey === 'transactions') {
+    let score = rec.status === 'Approved' || rec.status === 'Rejected' ? 2 : 1;
+    if (rec.creditSettled === true) score += 0.5;
+    return score;
+  }
+  if (colKey === 'payrollRuns') return rec.approvalStatus === 'Approved' ? 2 : 1;
+  if (colKey === 'dayLocks') return rec.unlockedAt ? 2 : 1;
+  return 1;
+}
+
+function getClientOpsStamp(rec: Record<string, unknown>): string {
+  const keys = [
+    'unlockedAt',
+    'acknowledgedDate',
+    'receivedDate',
+    'confirmedDate',
+    'acceptedAt',
+    'handedOverAt',
+    'syncedAt',
+    'paidAt',
+    'approvedDate',
+    'processedDate',
+    'voidedAt',
+    'settledDate',
+    'handledDate',
+    'updatedAt',
+    'lastUpdated',
+    'createdAt',
+  ];
+  let best = '';
+  for (const k of keys) {
+    const val = rec[k];
+    if (typeof val === 'string' && val > best) best = val;
+  }
+  return best;
+}
+
+function mergeUnionByRankAndTime<T extends { id: string }>(
+  colKey: string,
+  prevArr: T[],
+  incArr?: T[] | null
+): T[] {
+  if (!Array.isArray(incArr) || incArr.length === 0) return prevArr;
+  const map = new Map<string, T>();
+  for (const item of prevArr) {
+    if (item && item.id) map.set(item.id, item);
+  }
+  for (const inc of incArr) {
+    if (!inc || !inc.id) continue;
+    const prev = map.get(inc.id);
+    if (!prev) {
+      map.set(inc.id, inc);
+      continue;
+    }
+    const prevRec = prev as unknown as Record<string, unknown>;
+    const incRec = inc as unknown as Record<string, unknown>;
+    const prevRank = getClientOpsRank(colKey, prevRec);
+    const incRank = getClientOpsRank(colKey, incRec);
+    if (incRank > prevRank) {
+      map.set(inc.id, inc);
+    } else if (incRank === prevRank && getClientOpsStamp(incRec) >= getClientOpsStamp(prevRec)) {
+      map.set(inc.id, inc);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mergeClientInventoryLists(
+  prevArr: InventoryItem[],
+  incArr?: InventoryItem[] | null
+): InventoryItem[] {
+  if (!Array.isArray(incArr) || incArr.length === 0) return prevArr;
+  const byId = new Map<string, InventoryItem>();
+  for (const item of prevArr) {
+    if (item && item.id) byId.set(item.id, item);
+  }
+  for (const inc of incArr) {
+    if (!inc || !inc.id) continue;
+    const prev = byId.get(inc.id);
+    if (!prev) {
+      byId.set(inc.id, inc);
+      continue;
+    }
+    const prevStoreTs = prev.storeUpdatedAt || prev.lastUpdated || '';
+    const incStoreTs = inc.storeUpdatedAt || inc.lastUpdated || '';
+    const storeWinner = incStoreTs >= prevStoreTs ? inc : prev;
+
+    const prevBarTs = prev.barUpdatedAt || '';
+    const incBarTs = inc.barUpdatedAt || '';
+    const barWinner = incBarTs || prevBarTs ? (incBarTs >= prevBarTs ? inc : prev) : inc;
+
+    const prevKitchenTs = prev.kitchenUpdatedAt || '';
+    const incKitchenTs = inc.kitchenUpdatedAt || '';
+    const kitchenWinner =
+      incKitchenTs || prevKitchenTs ? (incKitchenTs >= prevKitchenTs ? inc : prev) : inc;
+
+    const prevJebenaTs = prev.jebenaUpdatedAt || '';
+    const incJebenaTs = inc.jebenaUpdatedAt || '';
+    const jebenaWinner =
+      incJebenaTs || prevJebenaTs ? (incJebenaTs >= prevJebenaTs ? inc : prev) : inc;
+
+    const latestUpdated =
+      (inc.lastUpdated || '') >= (prev.lastUpdated || '') ? inc.lastUpdated : prev.lastUpdated;
+
+    byId.set(inc.id, {
+      ...storeWinner,
+      barQty: barWinner.barQty ?? 0,
+      ...(barWinner.barUpdatedAt ? { barUpdatedAt: barWinner.barUpdatedAt } : {}),
+      kitchenQty: kitchenWinner.kitchenQty ?? 0,
+      ...(kitchenWinner.kitchenUpdatedAt ? { kitchenUpdatedAt: kitchenWinner.kitchenUpdatedAt } : {}),
+      jebenaQty: jebenaWinner.jebenaQty ?? 0,
+      ...(jebenaWinner.jebenaUpdatedAt ? { jebenaUpdatedAt: jebenaWinner.jebenaUpdatedAt } : {}),
+      lastUpdated: latestUpdated,
+    });
+  }
+  return Array.from(byId.values());
+}
+
+function mergeClientMenuItemsLists(
+  prevArr: MenuItem[],
+  incArr?: MenuItem[] | null
+): MenuItem[] {
+  if (!Array.isArray(incArr) || incArr.length === 0) return prevArr;
+  const map = new Map<string, MenuItem>();
+  for (const item of prevArr) {
+    if (item && item.id) map.set(item.id, item);
+  }
+  for (const inc of incArr) {
+    if (!inc || !inc.id) continue;
+    const prev = map.get(inc.id);
+    if (!prev || (inc.updatedAt || '') >= (prev.updatedAt || '')) {
+      map.set(inc.id, inc);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code));
 }
 
 interface HotelPrefs {
@@ -869,9 +1066,14 @@ interface HotelContextValue {
   ) => { ok: boolean; error?: string };
   unlockDay: (date: string, reason: string) => { ok: boolean; error?: string };
   // HR & Payroll
-  addEmployee: (emp: Omit<Employee, 'id'>) => void;
-  updateEmployeeStatus: (id: string, status: Employee['status']) => void;
-  deleteEmployee: (id: string) => { ok: boolean; error?: string };
+  addEmployee: (
+    emp: Omit<Employee, 'id'>
+  ) => Promise<{ ok: boolean; error?: string; employee?: Employee }>;
+  updateEmployeeStatus: (
+    id: string,
+    status: Employee['status']
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteEmployee: (id: string) => Promise<{ ok: boolean; error?: string }>;
   addStaffLoan: (payload: {
     employeeId: string;
     type: LoanType;
@@ -1010,6 +1212,8 @@ const EMPTY_DB: HotelDatabase = {
   auditLogs: [],
   rolePermissions: buildDefaultRolePermissionConfigs(),
   jebenaBatches: [],
+  deletedEmployeeIds: [],
+  deletedUserIds: [],
 };
 
 function mergeInventoryWithCsv(
@@ -1053,6 +1257,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const lastLocalMutationAtRef = useRef<number>(0);
   const opsDirtyRef = useRef<boolean>(false);
   const replaceAllPendingRef = useRef<boolean>(false);
+  const lastSyncedDirectorySigRef = useRef<string>('');
 
   const [db, setDbState] = useState<HotelDatabase>(EMPTY_DB);
   const setDb: React.Dispatch<React.SetStateAction<HotelDatabase>> = useCallback((action) => {
@@ -1149,6 +1354,39 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       setFatalError(err instanceof Error ? err : new Error(String(err)));
     });
+  };
+
+  const commitFirestoreStrict = async (
+    ops: Parameters<typeof fsWriteBundle>[0],
+    pathLabel: string
+  ): Promise<{ ok: boolean; deferredOffline?: boolean; error?: string }> => {
+    if (!firebaseUser || !workspaceOwnerUid) return { ok: true };
+    try {
+      await fsWriteBundle(ops, pathLabel);
+      return { ok: true };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (isTransientFirestoreError(err)) {
+        console.warn(
+          `Firestore write deferred while offline (${pathLabel}); will sync automatically.`,
+          err
+        );
+        void ensureFirestoreNetwork();
+        return { ok: true, deferredOffline: true };
+      }
+      try {
+        handleFirestoreError(err, OperationType.WRITE, pathLabel);
+      } catch (wrapped) {
+        return {
+          ok: false,
+          error: wrapped instanceof Error ? wrapped.message : errMsg,
+        };
+      }
+      return {
+        ok: false,
+        error: errMsg,
+      };
+    }
   };
 
   const handleSnapshotError = (err: unknown, pathLabel: string) => {
@@ -1313,6 +1551,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const cleanTx = (Array.isArray(persisted.transactions) ? persisted.transactions : []).filter(
           (tx) => String(tx.category) !== 'Hall Rental'
         );
+        const persistedDeletedEmpSet = new Set(
+          Array.isArray(persisted.deletedEmployeeIds) ? persisted.deletedEmployeeIds : []
+        );
+        const persistedDeletedUserSet = new Set(
+          Array.isArray(persisted.deletedUserIds) ? persisted.deletedUserIds : []
+        );
         baseState = {
           ...seed,
           ...persisted,
@@ -1328,10 +1572,10 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             cleanInv.length > 0
               ? cleanInv
               : mergeInventoryWithCsv(seed.inventory, csvItems),
-          movements: Array.isArray(persisted.movements) && persisted.movements.length > 0
+          movements: Array.isArray(persisted.movements)
             ? persisted.movements
             : seed.movements,
-          requisitions: Array.isArray(persisted.requisitions) && persisted.requisitions.length > 0
+          requisitions: Array.isArray(persisted.requisitions)
             ? persisted.requisitions
             : seed.requisitions,
           storePurchases: Array.isArray(persisted.storePurchases)
@@ -1358,13 +1602,18 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             : seed.bottleReturns,
           dayLocks: Array.isArray(persisted.dayLocks) ? persisted.dayLocks : seed.dayLocks,
           employees: Array.isArray(persisted.employees)
-            ? persisted.employees
-            : seed.employees,
+            ? persisted.employees.filter((emp) => !persistedDeletedEmpSet.has(emp.id))
+            : [],
+          users: (Array.isArray(persisted.users) ? persisted.users : seed.users).filter(
+            (u) => !persistedDeletedUserSet.has(u.id)
+          ),
+          deletedEmployeeIds: Array.from(persistedDeletedEmpSet),
+          deletedUserIds: Array.from(persistedDeletedUserSet),
           loans: Array.isArray(persisted.loans) ? persisted.loans : seed.loans,
           payrollRuns: Array.isArray(persisted.payrollRuns)
             ? persisted.payrollRuns
             : seed.payrollRuns,
-          transactions: cleanTx.length > 0 ? cleanTx : seed.transactions,
+          transactions: Array.isArray(persisted.transactions) ? cleanTx : seed.transactions,
           auditLogs: Array.isArray(persisted.auditLogs) ? persisted.auditLogs : seed.auditLogs,
           jebenaBatches: Array.isArray(persisted.jebenaBatches) ? persisted.jebenaBatches : [],
           rolePermissions: mergeRolePermissionLists(cachedRolePerms, persisted.rolePermissions),
@@ -1373,14 +1622,26 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (!persisted.staffPurgedV3) {
           const keptEmployees = baseState.employees.filter((emp) => {
             const title = String(emp.roleTitle || '').trim().toLowerCase();
-            return emp.id === 'emp-samuel' || title === 'owner' || title === 'hotel manager' || title === 'manager';
+            return emp.id !== 'emp-samuel' && title === 'owner';
           });
           const keptEmpIds = new Set(keptEmployees.map((e) => e.id));
+          const removedUserIds = baseState.users
+            .filter((u) => u.role !== 'owner')
+            .map((u) => u.id);
+          const removedEmpIds = baseState.employees
+            .filter((e) => !keptEmpIds.has(e.id))
+            .map((e) => e.id);
           baseState = {
             ...baseState,
             staffPurgedV3: true,
-            users: baseState.users.filter((u) => u.role === 'owner' || u.role === 'manager'),
+            users: baseState.users.filter((u) => u.role === 'owner'),
             employees: keptEmployees,
+            deletedEmployeeIds: Array.from(
+              new Set([...(baseState.deletedEmployeeIds ?? []), ...removedEmpIds, 'emp-samuel'])
+            ),
+            deletedUserIds: Array.from(
+              new Set([...(baseState.deletedUserIds ?? []), ...removedUserIds, 'usr-manager'])
+            ),
             loans: baseState.loans.filter(
               (l) => l.id !== 'loan-seed-1' && keptEmpIds.has(l.employeeId)
             ),
@@ -1391,6 +1652,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         baseState = {
           ...seed,
           staffPurgedV3: true,
+          employees: [],
+          loans: [],
+          payrollRuns: [],
+          deletedEmployeeIds: [],
+          deletedUserIds: [],
           inventory: mergeInventoryWithCsv(seed.inventory, csvItems),
           catalogHydrated: true,
           jebenaBatches: [],
@@ -1401,20 +1667,25 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (usersRes && usersRes.ok) {
         const uData = (await usersRes.json()) as { users?: ServerUserDto[] };
         if (Array.isArray(uData.users) && uData.users.length > 0) {
-          const mergedUsers: SystemUser[] = uData.users.map((su) => ({
-            id: su.id,
-            username: su.username,
-            name: su.name,
-            amharicName: su.amharicName || su.name,
-            email: su.email,
-            phone: su.phone,
-            role: su.role,
-            ...(su.pinCode ? { pinCode: su.pinCode } : {}),
-            ...(Array.isArray(su.customModules) ? { customModules: su.customModules } : {}),
-            ...(su.customPermissions ? { customPermissions: su.customPermissions } : {}),
-            active: su.active,
-          }));
-          baseState = { ...baseState, users: mergedUsers, staffPurgedV3: true };
+          const delUserSet = new Set(baseState.deletedUserIds ?? []);
+          const mergedUsers: SystemUser[] = uData.users
+            .filter((su) => !delUserSet.has(su.id))
+            .map((su) => ({
+              id: su.id,
+              username: su.username,
+              name: su.name,
+              amharicName: su.amharicName || su.name,
+              email: su.email,
+              phone: su.phone,
+              role: su.role,
+              ...(su.pinCode ? { pinCode: su.pinCode } : {}),
+              ...(Array.isArray(su.customModules) ? { customModules: su.customModules } : {}),
+              ...(su.customPermissions ? { customPermissions: su.customPermissions } : {}),
+              active: su.active,
+            }));
+          if (mergedUsers.length > 0) {
+            baseState = { ...baseState, users: mergedUsers, staffPurgedV3: true };
+          }
         }
       }
 
@@ -1468,13 +1739,6 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return null;
   }, []);
 
-  const mergeByIdUnion = <T extends { id: string }>(localArr: T[], remoteArr: T[]): T[] => {
-    const map = new Map<string, T>();
-    localArr.forEach((item) => map.set(item.id, item));
-    remoteArr.forEach((item) => map.set(item.id, item));
-    return Array.from(map.values());
-  };
-
   const refreshWorkspaceState = useCallback(async () => {
     if (opsDirtyRef.current || Date.now() - lastLocalMutationAtRef.current < 1500) {
       return;
@@ -1495,108 +1759,100 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         setDb((prev) => {
           const isGoogleMode = Boolean(auth.currentUser);
-          if (isGoogleMode) {
-            return {
-              ...prev,
-              storePurchases: mergeByIdUnion(
-                prev.storePurchases,
-                Array.isArray(incoming.storePurchases) ? incoming.storePurchases : []
-              ),
-              requisitions: mergeByIdUnion(
-                prev.requisitions,
-                Array.isArray(incoming.requisitions) ? incoming.requisitions : []
-              ),
-              storeReconciliations: mergeByIdUnion(
-                prev.storeReconciliations,
-                Array.isArray(incoming.storeReconciliations) ? incoming.storeReconciliations : []
-              ),
-              bonoHandoverEntries: mergeByIdUnion(
-                prev.bonoHandoverEntries,
-                Array.isArray(incoming.bonoHandoverEntries) ? incoming.bonoHandoverEntries : []
-              ),
-              bottleReturns: mergeByIdUnion(
-                prev.bottleReturns,
-                Array.isArray(incoming.bottleReturns) ? incoming.bottleReturns : []
-              ),
-              cashierHandovers: mergeByIdUnion(
-                prev.cashierHandovers,
-                Array.isArray(incoming.cashierHandovers) ? incoming.cashierHandovers : []
-              ),
-              financeSubmissions: mergeByIdUnion(
-                prev.financeSubmissions,
-                Array.isArray(incoming.financeSubmissions) ? incoming.financeSubmissions : []
-              ),
-              barSales: mergeByIdUnion(
-                prev.barSales,
-                Array.isArray(incoming.barSales) ? incoming.barSales : []
-              ),
-              kitchenBonos: mergeByIdUnion(
-                prev.kitchenBonos,
-                Array.isArray(incoming.kitchenBonos) ? incoming.kitchenBonos : []
-              ),
-              jebenaBatches: mergeByIdUnion(
-                prev.jebenaBatches ?? [],
-                Array.isArray(incoming.jebenaBatches) ? incoming.jebenaBatches : []
-              ),
-            };
-          }
           const cleanInv = sanitizeInventoryList(incoming.inventory);
           const cleanTx = (Array.isArray(incoming.transactions) ? incoming.transactions : []).filter(
             (tx) => String(tx.category) !== 'Hall Rental'
           );
+          const mergedMenu =
+            Array.isArray(incoming.menuItems) && incoming.menuItems.length > 0
+              ? mergeClientMenuItemsLists(prev.menuItems, normalizeStrictMenuItems(incoming.menuItems))
+              : prev.menuItems;
+
+          const mergedDeletedEmpIds = Array.from(
+            new Set([
+              ...(prev.deletedEmployeeIds ?? []),
+              ...(Array.isArray(incoming.deletedEmployeeIds) ? incoming.deletedEmployeeIds : []),
+            ])
+          );
+          const mergedDeletedUserIds = Array.from(
+            new Set([
+              ...(prev.deletedUserIds ?? []),
+              ...(Array.isArray(incoming.deletedUserIds) ? incoming.deletedUserIds : []),
+            ])
+          );
+          const delEmpSet = new Set(mergedDeletedEmpIds);
+          const delUserSet = new Set(mergedDeletedUserIds);
+
+          const baseMerged = {
+            ...prev,
+            staffPurgedV3: Boolean(incoming.staffPurgedV3 ?? prev.staffPurgedV3),
+            deletedEmployeeIds: mergedDeletedEmpIds,
+            deletedUserIds: mergedDeletedUserIds,
+            storePurchases: mergeUnionByRankAndTime('storePurchases', prev.storePurchases, incoming.storePurchases),
+            requisitions: mergeUnionByRankAndTime('requisitions', prev.requisitions, incoming.requisitions),
+            storeReconciliations: mergeUnionByRankAndTime(
+              'storeReconciliations',
+              prev.storeReconciliations,
+              incoming.storeReconciliations
+            ),
+            bonoHandoverEntries: mergeUnionByRankAndTime(
+              'bonoHandoverEntries',
+              prev.bonoHandoverEntries,
+              incoming.bonoHandoverEntries
+            ),
+            bottleReturns: mergeUnionByRankAndTime('bottleReturns', prev.bottleReturns, incoming.bottleReturns),
+            cashierHandovers: mergeUnionByRankAndTime(
+              'cashierHandovers',
+              prev.cashierHandovers,
+              incoming.cashierHandovers
+            ),
+            financeSubmissions: mergeUnionByRankAndTime(
+              'financeSubmissions',
+              prev.financeSubmissions,
+              incoming.financeSubmissions
+            ),
+            barSales: mergeUnionByRankAndTime('barSales', prev.barSales, incoming.barSales),
+            kitchenBonos: mergeUnionByRankAndTime('kitchenBonos', prev.kitchenBonos, incoming.kitchenBonos),
+            jebenaBatches: mergeUnionByRankAndTime(
+              'jebenaBatches',
+              prev.jebenaBatches ?? [],
+              incoming.jebenaBatches
+            ),
+          };
+
+          if (isGoogleMode) {
+            return {
+              ...baseMerged,
+              ...(cleanInv.length > 0 ? { inventory: mergeClientInventoryLists(prev.inventory, cleanInv) } : {}),
+              menuItems: mergedMenu,
+              orders: mergeUnionByRankAndTime('orders', prev.orders, incoming.orders),
+              bills: mergeUnionByRankAndTime('bills', prev.bills, incoming.bills),
+            };
+          }
+
           const mergedRP = mergeRolePermissionLists(cachedRolePerms, incoming.rolePermissions);
           saveRolePermissionsCache(mergedRP);
+          const mergedUsersRaw =
+            Array.isArray(incoming.users) && incoming.users.length > 0
+              ? incoming.users
+              : prev.users;
           return {
-            ...prev,
+            ...baseMerged,
             catalogHydrated: Boolean(incoming.catalogHydrated ?? prev.catalogHydrated),
-            menuItems:
-              Array.isArray(incoming.menuItems) && incoming.menuItems.length > 0
-                ? normalizeStrictMenuItems(incoming.menuItems)
-                : prev.menuItems,
-            orders: Array.isArray(incoming.orders) ? incoming.orders : prev.orders,
-            bills: Array.isArray(incoming.bills) ? incoming.bills : prev.bills,
-            inventory: cleanInv.length > 0 ? cleanInv : prev.inventory,
-            movements: Array.isArray(incoming.movements) ? incoming.movements : prev.movements,
-            requisitions: Array.isArray(incoming.requisitions)
-              ? incoming.requisitions
-              : prev.requisitions,
-            storePurchases: Array.isArray(incoming.storePurchases)
-              ? incoming.storePurchases
-              : prev.storePurchases,
-            storeReconciliations: Array.isArray(incoming.storeReconciliations)
-              ? incoming.storeReconciliations
-              : prev.storeReconciliations,
-            barSales: Array.isArray(incoming.barSales) ? incoming.barSales : prev.barSales,
-            kitchenBonos: Array.isArray(incoming.kitchenBonos)
-              ? incoming.kitchenBonos
-              : prev.kitchenBonos,
-            cashierHandovers: Array.isArray(incoming.cashierHandovers)
-              ? incoming.cashierHandovers
-              : prev.cashierHandovers,
-            bonoHandoverEntries: Array.isArray(incoming.bonoHandoverEntries)
-              ? incoming.bonoHandoverEntries
-              : prev.bonoHandoverEntries,
-            financeSubmissions: Array.isArray(incoming.financeSubmissions)
-              ? incoming.financeSubmissions
-              : prev.financeSubmissions,
-            bottleReturns: Array.isArray(incoming.bottleReturns)
-              ? incoming.bottleReturns
-              : prev.bottleReturns,
-            dayLocks: Array.isArray(incoming.dayLocks) ? incoming.dayLocks : prev.dayLocks,
-            employees: Array.isArray(incoming.employees) ? incoming.employees : prev.employees,
-            loans: Array.isArray(incoming.loans) ? incoming.loans : prev.loans,
-            payrollRuns: Array.isArray(incoming.payrollRuns)
-              ? incoming.payrollRuns
-              : prev.payrollRuns,
-            transactions: cleanTx,
-            auditLogs: Array.isArray(incoming.auditLogs) ? incoming.auditLogs : prev.auditLogs,
-            jebenaBatches: Array.isArray(incoming.jebenaBatches)
-              ? incoming.jebenaBatches
-              : prev.jebenaBatches,
-            users:
-              Array.isArray(incoming.users) && incoming.users.length > 0
-                ? incoming.users
-                : prev.users,
+            menuItems: mergedMenu,
+            orders: mergeUnionByRankAndTime('orders', prev.orders, incoming.orders),
+            bills: mergeUnionByRankAndTime('bills', prev.bills, incoming.bills),
+            inventory: cleanInv.length > 0 ? mergeClientInventoryLists(prev.inventory, cleanInv) : prev.inventory,
+            movements: mergeUnionByRankAndTime('movements', prev.movements, incoming.movements),
+            dayLocks: mergeUnionByRankAndTime('dayLocks', prev.dayLocks, incoming.dayLocks),
+            employees: mergeUnionByRankAndTime('employees', prev.employees, incoming.employees).filter(
+              (e) => !delEmpSet.has(e.id)
+            ),
+            loans: mergeUnionByRankAndTime('loans', prev.loans, incoming.loans),
+            payrollRuns: mergeUnionByRankAndTime('payrollRuns', prev.payrollRuns, incoming.payrollRuns),
+            transactions: mergeUnionByRankAndTime('transactions', prev.transactions, cleanTx),
+            auditLogs: mergeUnionByRankAndTime('auditLogs', prev.auditLogs, incoming.auditLogs).slice(0, 400),
+            users: mergedUsersRaw.filter((u) => !delUserSet.has(u.id)),
             rolePermissions: mergedRP,
           };
         });
@@ -1686,21 +1942,50 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [authToken, opsHydrated, firebaseUser, workspaceReady, refreshWorkspaceState]);
 
+  // Immediate server/local flush helper for critical staff & HR mutations
+  const flushOpsStateToServer = async (snapshot: HotelDatabase, replaceAll = false) => {
+    lastLocalMutationAtRef.current = Date.now();
+    saveLocalOpsCache(snapshot);
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (authTokenRef.current?.startsWith('offline-')) {
+      opsDirtyRef.current = false;
+      replaceAllPendingRef.current = false;
+      return;
+    }
+    const headers = await getOpsSyncHeaders();
+    if (!headers) return;
+    const safeSnapshot: HotelDatabase = {
+      ...snapshot,
+      users: snapshot.users.map(({ pinCode: _pin, ...rest }) => rest),
+    };
+    try {
+      const res = await fetch('/api/ops/state', {
+        method: 'PUT',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          state: safeSnapshot,
+          ...(replaceAll ? { replaceAll: true } : {}),
+        }),
+      });
+      if (res.ok) {
+        opsDirtyRef.current = false;
+        replaceAllPendingRef.current = false;
+      }
+    } catch {
+      // Non-fatal fallback; local cache already updated
+    }
+  };
+
   // Keep local fallback cache refreshed during active Firebase sessions for offline resilience
   useEffect(() => {
     if (!firebaseUser || !workspaceReady) return;
-    if (
-      db.inventory.length === 0 &&
-      db.transactions.length === 0 &&
-      db.barSales.length === 0 &&
-      db.kitchenBonos.length === 0 &&
-      db.storePurchases.length === 0
-    ) {
-      return;
-    }
     const timer = window.setTimeout(() => {
       saveLocalOpsCache(db);
-    }, 500);
+    }, 100);
     return () => window.clearTimeout(timer);
   }, [db, firebaseUser, workspaceReady]);
 
@@ -1822,16 +2107,18 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const cachedRPs = loadRolePermissionsCache();
       const cachedOps = loadLocalOpsCache();
       const seed = createSeedDatabase();
-      const cachedUsers =
+      const delUserSet = new Set(cachedOps?.deletedUserIds ?? []);
+      const cachedUsers = (
         cachedOps && Array.isArray(cachedOps.users) && cachedOps.users.length > 0
           ? cachedOps.users
-          : seed.users;
+          : seed.users
+      ).filter((cu) => !delUserSet.has(cu.id));
       const cleanLower = cleanUser.toLowerCase();
 
       let offlineUser: SystemUser | null = null;
       let disabledMatch = false;
 
-      const defaultPriority: UserRole[] = ['owner', 'manager'];
+      const defaultPriority: UserRole[] = ACTIVE_UI_ROLES;
 
       if (cleanLower === 'hotel') {
         for (const rp of cachedRPs) {
@@ -1851,13 +2138,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               offlineUser = candidate;
               break;
             }
-            if (rp.role === 'owner' || rp.role === 'manager') {
+            if (rp.role === 'owner') {
               offlineUser = {
-                id: `usr-${rp.role}`,
-                username: rp.role,
+                id: 'usr-owner',
+                username: rp.roleUsername || DEFAULT_ROLE_USERNAMES[rp.role],
                 name: rp.label,
                 amharicName: rp.amharicLabel,
-                email: `${rp.role}@sidamarediethotel.et`,
+                email: 'misganalead28@gmail.com',
                 phone: '',
                 role: rp.role,
                 active: true,
@@ -1884,7 +2171,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
             offlineUser = candidate ?? {
               id: `usr-${r}`,
-              username: r,
+              username: rp?.roleUsername || DEFAULT_ROLE_USERNAMES[r],
               name: rp?.label || r,
               amharicName: rp?.amharicLabel || r,
               email: `${r}@sidamarediethotel.et`,
@@ -1896,17 +2183,31 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         }
       } else {
-        // Offline support for registered usernames/emails or Owner/Manager bootstrap
+        // Offline support for all active roles, customized roleUsernames, and registered usernames/emails
         const aliasToRole: Record<string, UserRole> = {
           owner: 'owner',
           manager: 'manager',
+          cashier: 'cashier',
+          storekeeper: 'storekeeper',
+          store: 'storekeeper',
+          barman: 'barman',
+          bar: 'barman',
+          kitchen: 'kitchen',
+          jebena: 'kitchen',
+          jebenabuna: 'kitchen',
+          finance: 'finance',
+          waiter: 'waiter',
         };
         const matchedUserRecord = cachedUsers.find(
           (cu) =>
             (cu.username ?? '').trim().toLowerCase() === cleanLower ||
             cu.email.trim().toLowerCase() === cleanLower
         );
-        const mappedRole = matchedUserRecord?.role ?? aliasToRole[cleanLower];
+        const matchedRolePermByUsername = cachedRPs.find(
+          (rp) => (rp.roleUsername ?? '').trim().toLowerCase() === cleanLower
+        );
+        const mappedRole =
+          matchedUserRecord?.role ?? matchedRolePermByUsername?.role ?? aliasToRole[cleanLower];
         if (mappedRole) {
           const rp = cachedRPs.find((item) => item.role === mappedRole);
           const customOk = Boolean(
@@ -1920,12 +2221,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               disabledMatch = true;
             } else if (matchedUserRecord) {
               offlineUser = matchedUserRecord;
-            } else if (mappedRole === 'owner' || mappedRole === 'manager') {
+            } else if (ACTIVE_UI_ROLES.includes(mappedRole)) {
               offlineUser = {
                 id: `usr-${mappedRole}`,
-                username: mappedRole,
-                name: rp?.label || mappedRole,
-                amharicName: rp?.amharicLabel || mappedRole,
+                username: rp?.roleUsername || DEFAULT_ROLE_USERNAMES[mappedRole],
+                name: rp?.label || ROLE_DISPLAY_META[mappedRole].label,
+                amharicName: rp?.amharicLabel || ROLE_DISPLAY_META[mappedRole].amharicLabel,
                 email: `${mappedRole}@sidamarediethotel.et`,
                 phone: '',
                 role: mappedRole,
@@ -2200,6 +2501,15 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { ok: true, approverName: approver.name };
   };
 
+  const applyRemoteDbUpdate = useCallback((updater: React.SetStateAction<HotelDatabase>) => {
+    applyingRemotePollRef.current = true;
+    try {
+      setDb(updater);
+    } finally {
+      applyingRemotePollRef.current = false;
+    }
+  }, [setDb]);
+
   // Firestore real-time listeners (when Google signed in)
   useEffect(() => {
     if (!firebaseAuthReady || !firebaseUser || !workspaceReady || !workspaceOwnerUid) return;
@@ -2210,13 +2520,15 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       onSnapshot(
         buildScopedQuery('system_users', workspaceOwnerUid),
         (snap) => {
+          const delUserSet = new Set(dbRef.current.deletedUserIds ?? []);
           const rows = snap.docs
             .flatMap((d) => {
               const data = d.data();
+              const uid = String(data.id ?? d.id);
+              if (delUserSet.has(uid)) return [];
               const email = String(data.email ?? '');
-              if (normalizeEmail(email) === 'misganalead28@gmail.com') return [];
               return [{
-                id: String(data.id ?? d.id),
+                id: uid,
                 username: data.username ? String(data.username) : undefined,
                 name: String(data.name ?? ''),
                 amharicName: String(data.amharicName ?? ''),
@@ -2237,8 +2549,46 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies SystemUser];
             })
             .sort((a, b) => a.id.localeCompare(b.id));
-          if (rows.length > 0) {
-            setDb((prev) => ({ ...prev, users: rows }));
+
+          const hasOwner = rows.some((u) => u.role === 'owner');
+          const nextUsers = hasOwner ? rows : [createSeedDatabase().users[0], ...rows];
+
+          applyRemoteDbUpdate((prev) => {
+            const nextState = { ...prev, users: nextUsers };
+            saveLocalOpsCache(nextState);
+            return nextState;
+          });
+
+          if (
+            !snap.metadata.fromCache &&
+            (isBootstrappedAdminEmail(firebaseUser.email) ||
+              authRole === 'owner' ||
+              authRole === 'manager')
+          ) {
+            const sig = nextUsers
+              .map((u) => `${u.id}:${u.username ?? ''}:${u.name}:${u.role}:${u.active ? 1 : 0}`)
+              .join('|');
+            if (sig !== lastSyncedDirectorySigRef.current) {
+              lastSyncedDirectorySigRef.current = sig;
+              void firebaseUser
+                .getIdToken()
+                .then((idToken) =>
+                  fetch('/api/auth/sync-directory', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Firebase ${idToken}`,
+                      'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    body: JSON.stringify({
+                      users: nextUsers,
+                      deletedUserIds: dbRef.current.deletedUserIds ?? [],
+                    }),
+                  })
+                )
+                .catch(() => {});
+            }
           }
         },
         (err) => handleSnapshotError(err, 'system_users')
@@ -2262,6 +2612,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 data.capabilities && typeof data.capabilities === 'object'
                   ? (data.capabilities as Record<PermissionCapabilityKey, boolean>)
                   : ({} as Record<PermissionCapabilityKey, boolean>),
+              roleUsername: data.roleUsername ? String(data.roleUsername) : undefined,
               passwordHash: data.passwordHash ? String(data.passwordHash) : undefined,
               passwordCustomized: Boolean(data.passwordCustomized ?? false),
               updatedBy: data.updatedBy ? String(data.updatedBy) : undefined,
@@ -2271,7 +2622,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (rows.length > 0) {
             const merged = mergeRolePermissionLists(loadRolePermissionsCache(), rows);
             saveRolePermissionsCache(merged);
-            setDb((prev) => ({ ...prev, rolePermissions: merged }));
+            applyRemoteDbUpdate((prev) => ({ ...prev, rolePermissions: merged }));
           }
         },
         (err) => handleSnapshotError(err, 'role_permissions')
@@ -2299,7 +2650,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies JebenaBatchEntry;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, jebenaBatches: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, jebenaBatches: rows }));
         },
         (err) => handleSnapshotError(err, 'jebena_batches')
       )
@@ -2334,12 +2685,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 available: Boolean(data.available ?? true),
                 unavailableDate: data.unavailableDate ? String(data.unavailableDate) : undefined,
                 recipe: Array.isArray(data.recipe) ? data.recipe : [],
+                updatedAt: tsToIso(data.updatedAt),
               } satisfies MenuItem;
             })
             .filter((m) => !isExcludedMenuItem(m.name, m.amharicName, m.category))
             .sort((a, b) => a.code.localeCompare(b.code));
           if (rows.length > 0) {
-            setDb((prev) => ({ ...prev, menuItems: rows }));
+            applyRemoteDbUpdate((prev) => ({ ...prev, menuItems: rows }));
           }
         },
         (err) => handleSnapshotError(err, 'menu_items')
@@ -2364,7 +2716,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies PosOrder;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, orders: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, orders: rows }));
         },
         (err) => handleSnapshotError(err, 'pos_orders')
       )
@@ -2397,7 +2749,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies PosBill;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, bills: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, bills: rows }));
         },
         (err) => handleSnapshotError(err, 'pos_bills')
       )
@@ -2433,7 +2785,29 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies InventoryItem;
             })
             .sort((a, b) => a.sku.localeCompare(b.sku));
-          setDb((prev) => ({ ...prev, inventory: rows }));
+          applyRemoteDbUpdate((prev) => {
+            const prevMap = new Map(prev.inventory.map((it) => [it.id, it]));
+            const merged = rows.map((row) => {
+              const old = prevMap.get(row.id);
+              if (!old) return row;
+              return {
+                ...row,
+                ...(old.storeUpdatedAt && old.quantity === row.quantity
+                  ? { storeUpdatedAt: old.storeUpdatedAt }
+                  : {}),
+                ...(old.barUpdatedAt && (old.barQty ?? 0) === (row.barQty ?? 0)
+                  ? { barUpdatedAt: old.barUpdatedAt }
+                  : {}),
+                ...(old.kitchenUpdatedAt && (old.kitchenQty ?? 0) === (row.kitchenQty ?? 0)
+                  ? { kitchenUpdatedAt: old.kitchenUpdatedAt }
+                  : {}),
+                ...(old.jebenaUpdatedAt && (old.jebenaQty ?? 0) === (row.jebenaQty ?? 0)
+                  ? { jebenaUpdatedAt: old.jebenaUpdatedAt }
+                  : {}),
+              };
+            });
+            return { ...prev, inventory: merged };
+          });
         },
         (err) => handleSnapshotError(err, 'inventory')
       )
@@ -2468,7 +2842,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies StockMovement;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, movements: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, movements: rows }));
         },
         (err) => handleSnapshotError(err, 'movements')
       )
@@ -2502,11 +2876,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 status: data.status as StockRequisition['status'],
                 handledBy: data.handledBy as string | undefined,
                 handledDate: data.handledDate as string | undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies StockRequisition;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, requisitions: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, requisitions: rows }));
         },
         (err) => handleSnapshotError(err, 'requisitions')
       )
@@ -2516,11 +2891,14 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       onSnapshot(
         buildScopedQuery('employees', workspaceOwnerUid),
         (snap) => {
+          const delEmpSet = new Set(dbRef.current.deletedEmployeeIds ?? []);
           const rows = snap.docs
-            .map((d) => {
+            .flatMap((d) => {
               const data = d.data();
-              return {
-                id: String(data.id ?? d.id),
+              const empId = String(data.id ?? d.id);
+              if (delEmpSet.has(empId)) return [];
+              return [{
+                id: empId,
                 employeeCode: String(data.employeeCode ?? ''),
                 name: String(data.name ?? ''),
                 amharicName: String(data.amharicName ?? ''),
@@ -2533,10 +2911,14 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 hireDate: String(data.hireDate ?? ''),
                 status: data.status as Employee['status'],
                 pensionExempt: data.pensionExempt as boolean | undefined,
-              } satisfies Employee;
+              } satisfies Employee];
             })
             .sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
-          setDb((prev) => ({ ...prev, employees: rows }));
+          applyRemoteDbUpdate((prev) => {
+            const nextState = { ...prev, employees: rows };
+            saveLocalOpsCache(nextState);
+            return nextState;
+          });
         },
         (err) => handleSnapshotError(err, 'employees')
       )
@@ -2564,7 +2946,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies StaffLoan;
             })
             .sort((a, b) => b.issuedDate.localeCompare(a.issuedDate));
-          setDb((prev) => ({ ...prev, loans: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, loans: rows }));
         },
         (err) => handleSnapshotError(err, 'loans')
       )
@@ -2593,11 +2975,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   (data.approvalStatus as PayrollRun['approvalStatus']) ?? 'Pending Owner Approval',
                 approvedBy: data.approvedBy ? String(data.approvedBy) : undefined,
                 approvedDate: data.approvedDate ? String(data.approvedDate) : undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 lines: Array.isArray(data.lines) ? data.lines : [],
               } satisfies PayrollRun;
             })
             .sort((a, b) => b.monthKey.localeCompare(a.monthKey));
-          setDb((prev) => ({ ...prev, payrollRuns: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, payrollRuns: rows }));
         },
         (err) => handleSnapshotError(err, 'payroll_runs')
       )
@@ -2626,11 +3009,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 receivedBy: data.receivedBy ? String(data.receivedBy) : undefined,
                 receivedDate: data.receivedDate ? String(data.receivedDate) : undefined,
                 notes: data.notes ? String(data.notes) : undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies StorePurchase;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, storePurchases: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, storePurchases: rows }));
         },
         (err) => handleSnapshotError(err, 'store_purchases')
       )
@@ -2662,11 +3046,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 status: (data.status as StoreReconciliation['status']) ?? 'Pending Confirmation',
                 confirmedBy: data.confirmedBy ? String(data.confirmedBy) : undefined,
                 confirmedDate: data.confirmedDate ? String(data.confirmedDate) : undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies StoreReconciliation;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, storeReconciliations: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, storeReconciliations: rows }));
         },
         (err) => handleSnapshotError(err, 'store_reconciliations')
       )
@@ -2710,11 +3095,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 voidedAt: data.voidedAt ? String(data.voidedAt) : undefined,
                 transactionId: data.transactionId ? String(data.transactionId) : undefined,
                 recordedBy: String(data.recordedBy ?? ''),
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies BarSale;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, barSales: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, barSales: rows }));
         },
         (err) => handleSnapshotError(err, 'bar_sales')
       )
@@ -2751,11 +3137,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 voidReason: data.voidReason ? String(data.voidReason) : undefined,
                 voidedBy: data.voidedBy ? String(data.voidedBy) : undefined,
                 voidedAt: data.voidedAt ? String(data.voidedAt) : undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies KitchenBonoOrder;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, kitchenBonos: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, kitchenBonos: rows }));
         },
         (err) => handleSnapshotError(err, 'kitchen_bonos')
       )
@@ -2793,7 +3180,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies CashierHandover;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, cashierHandovers: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, cashierHandovers: rows }));
         },
         (err) => handleSnapshotError(err, 'cashier_handovers')
       )
@@ -2863,11 +3250,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 createdBy: String(data.createdBy ?? ''),
                 acceptedBy: data.acceptedBy ? String(data.acceptedBy) : undefined,
                 acceptedAt: data.acceptedAt ? String(data.acceptedAt) : undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies BonoHandoverEntry;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, bonoHandoverEntries: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, bonoHandoverEntries: rows }));
         },
         (err) => handleSnapshotError(err, 'bono_handover_entries')
       )
@@ -2895,11 +3283,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 acknowledgedDate: data.acknowledgedDate
                   ? String(data.acknowledgedDate)
                   : undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies FinanceOwnerSubmission;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, financeSubmissions: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, financeSubmissions: rows }));
         },
         (err) => handleSnapshotError(err, 'finance_submissions')
       )
@@ -2929,12 +3318,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 settledDate: data.settledDate ? String(data.settledDate) : undefined,
                 recordedBy: String(data.recordedBy ?? ''),
                 approvedBy: data.approvedBy as string | undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies FinancialTransaction;
             })
             .filter((tx) => String(tx.category) !== 'Hall Rental')
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, transactions: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, transactions: rows }));
         },
         (err) => handleSnapshotError(err, 'transactions')
       )
@@ -2968,11 +3358,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 confirmedDate: data.confirmedDate ? String(data.confirmedDate) : undefined,
                 lastUpdated: data.lastUpdated ? String(data.lastUpdated) : undefined,
                 updatedBy: data.updatedBy ? String(data.updatedBy) : undefined,
+                updatedAt: tsToIso(data.updatedAt),
                 createdAt: tsToIso(data.createdAt),
               } satisfies BottleReturnEntry;
             })
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          setDb((prev) => ({ ...prev, bottleReturns: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, bottleReturns: rows }));
         },
         (err) => handleSnapshotError(err, 'bottle_returns')
       )
@@ -2998,7 +3389,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies DayLock;
             })
             .sort((a, b) => b.date.localeCompare(a.date));
-          setDb((prev) => ({ ...prev, dayLocks: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, dayLocks: rows }));
         },
         (err) => handleSnapshotError(err, 'day_locks')
       )
@@ -3022,7 +3413,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               } satisfies AuditLogEntry;
             })
             .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-          setDb((prev) => ({ ...prev, auditLogs: rows }));
+          applyRemoteDbUpdate((prev) => ({ ...prev, auditLogs: rows }));
         },
         (err) => handleSnapshotError(err, 'audit_logs')
       )
@@ -3031,7 +3422,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [firebaseAuthReady, firebaseUser, workspaceReady, workspaceOwnerUid]);
+  }, [firebaseAuthReady, firebaseUser, workspaceReady, workspaceOwnerUid, applyRemoteDbUpdate]);
 
   const isPasswordSession = Boolean(authToken && serverUser);
   const authReady = serverStatusReady && firebaseAuthReady;
@@ -3167,7 +3558,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     action: AuditAction,
     summary: string
   ): AuditLogEntry => ({
-    id: sanitizeId(`aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+    id: nextUniqueId('aud'),
     timestamp: new Date().toISOString(),
     userName: activeUser.name,
     userRole: activeUser.role,
@@ -3186,6 +3577,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!date) return false;
     return db.dayLocks.some((dl) => dl.date === date && dl.locked);
   };
+
+  const matchesCashierEntry = (entryCashierId: string): boolean =>
+    entryCashierId === activeUser.id ||
+    (activeUser.role === 'cashier' &&
+      entryCashierId === 'usr-cashier' &&
+      (activeUser.id === 'usr-cashier' ||
+        !db.users.some((u) => u.id === 'usr-cashier' && u.active)));
 
   const setLanguage = (language: Language) => setPrefs((p) => ({ ...p, language }));
   const setCalendarMode = (calendarMode: CalendarMode) => setPrefs((p) => ({ ...p, calendarMode }));
@@ -3282,8 +3680,9 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isAuthenticated) return;
     if (isExcludedCatalogItem(payload.name) || isExcludedCatalogItem(payload.amharicName)) return;
 
+    const nowIso = new Date().toISOString();
     const newItem: InventoryItem = {
-      id: sanitizeId(`inv-${Date.now()}`),
+      id: nextUniqueId('inv'),
       sku: payload.sku.trim(),
       name: payload.name.trim(),
       amharicName: payload.amharicName.trim() || payload.name.trim(),
@@ -3304,7 +3703,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         payload.quantity > 0
           ? [
               {
-                id: sanitizeId(`lay-${Date.now()}`),
+                id: nextUniqueId('lay'),
                 date: getTodayISO(),
                 qtyRemaining: payload.quantity,
                 unitCost: payload.unitCost,
@@ -3313,6 +3712,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ]
           : [],
       lastUpdated: getTodayISO(),
+      storeUpdatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -3382,6 +3782,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       minThreshold: nextMin,
       layers: nextLayers.slice(-LIMITS.LAYERS),
       lastUpdated: today,
+      storeUpdatedAt: new Date().toISOString(),
     };
 
     const log = createAuditLog(
@@ -3452,6 +3853,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       quantity: nextQty,
       wacCost: nextCost,
       lastUpdated: today,
+      storeUpdatedAt: new Date().toISOString(),
     };
 
     const log = createAuditLog(
@@ -3534,10 +3936,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const newQty = round2(oldQty + payload.quantity);
     const newWac = newQty > 0 ? round2((oldTotalVal + incomingVal) / newQty) : payload.unitPrice;
 
+    const nowIso = new Date().toISOString();
     const updatedLayers: CostLayer[] = [
       ...target.layers,
       {
-        id: sanitizeId(`lay-${Date.now()}`),
+        id: nextUniqueId('lay'),
         date: payload.date,
         qtyRemaining: payload.quantity,
         unitCost: payload.unitPrice,
@@ -3550,11 +3953,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       quantity: newQty,
       wacCost: newWac,
       lastUpdated: payload.date,
+      storeUpdatedAt: nowIso,
       layers: updatedLayers,
     };
 
     const movement: StockMovement = {
-      id: sanitizeId(`mov-${Date.now()}`),
+      id: nextUniqueId('mov'),
       date: payload.date,
       type: 'stock_in',
       itemId: target.id,
@@ -3567,12 +3971,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       invoiceNumber: payload.invoiceNumber,
       expiryDate: payload.expiryDate || undefined,
       recordedBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     const financeExpense: FinancialTransaction | null = payload.postToFinance
       ? {
-          id: sanitizeId(`tx-stk-${Date.now()}`),
+          id: nextUniqueId('tx-stk'),
           date: payload.date,
           type: 'expense',
           category: 'Raw Material Purchases',
@@ -3583,7 +3987,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           status: permissions.canApproveExpenses ? 'Approved' : 'Pending',
           recordedBy: activeUser.name,
           approvedBy: permissions.canApproveExpenses ? activeUser.name : undefined,
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
         }
       : null;
 
@@ -3658,15 +4062,17 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       payload.department === 'Kitchen' ||
       payload.department === 'Jebena Buna';
 
+    const nowIso = new Date().toISOString();
     const updatedItem: InventoryItem = {
       ...target,
       quantity: round2(target.quantity - payload.quantity),
       layers: remainingLayers.slice(-LIMITS.LAYERS),
       lastUpdated: payload.date,
+      storeUpdatedAt: nowIso,
     };
 
     const movement: StockMovement = {
-      id: sanitizeId(`mov-${Date.now()}`),
+      id: nextUniqueId('mov'),
       date: payload.date,
       type: 'stock_out',
       itemId: target.id,
@@ -3679,12 +4085,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       staffName: payload.staffName,
       notes: payload.notes,
       recordedBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     const issuedReq: StockRequisition | null = needsTwoStepConfirm
       ? {
-          id: sanitizeId(`req-dir-${Date.now()}`),
+          id: nextUniqueId('req-dir'),
           date: payload.date,
           itemId: target.id,
           itemName: target.name,
@@ -3699,7 +4105,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           status: 'Issued',
           handledBy: activeUser.name,
           handledDate: payload.date,
-          createdAt: new Date().toISOString(),
+          updatedAt: nowIso,
+          createdAt: nowIso,
         }
       : null;
 
@@ -3807,6 +4214,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : { remainingLayers: target.layers };
     const lossValue = round2(payload.quantity * target.wacCost);
 
+    const nowIso = new Date().toISOString();
     const updatedItem: InventoryItem = {
       ...target,
       quantity: nextStore,
@@ -3815,10 +4223,17 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       jebenaQty: nextJebena,
       layers: remainingLayers.slice(-LIMITS.LAYERS),
       lastUpdated: payload.date,
+      ...(dept === 'Bar'
+        ? { barUpdatedAt: nowIso }
+        : dept === 'Kitchen'
+        ? { kitchenUpdatedAt: nowIso }
+        : dept === 'Jebena Buna'
+        ? { jebenaUpdatedAt: nowIso }
+        : { storeUpdatedAt: nowIso }),
     };
 
     const movement: StockMovement = {
-      id: sanitizeId(`mov-${Date.now()}`),
+      id: nextUniqueId('mov'),
       date: payload.date,
       type: 'wastage',
       itemId: target.id,
@@ -3831,7 +4246,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       wastageReason: payload.wastageReason,
       notes: payload.notes,
       recordedBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -3889,8 +4304,9 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const resolvedDept: IssueDepartment =
       resolvedTarget === 'owner' ? 'Main Store' : payload.department;
 
+    const nowIso = new Date().toISOString();
     const req: StockRequisition = {
-      id: sanitizeId(`req-${Date.now()}`),
+      id: nextUniqueId('req'),
       date: payload.date,
       itemId: target.id,
       itemName: target.name,
@@ -3903,7 +4319,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       requestedRole: activeUser.role,
       notes: payload.notes,
       status: 'Pending',
-      createdAt: new Date().toISOString(),
+      updatedAt: nowIso,
+      createdAt: nowIso,
     };
 
     const targetLabel = resolvedTarget === 'owner' ? 'Hotel Owner' : 'Storekeeper';
@@ -3970,11 +4387,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         `Owner (${activeUser.name}) approved Storekeeper request for ${req.quantity} ${target.unit} of ${target.name} (Main Store)`
       );
 
+      const nowIso = new Date().toISOString();
       setDb((prev) => ({
         ...prev,
         requisitions: prev.requisitions.map((r) =>
           r.id === reqId
-            ? { ...r, status: 'Issued', handledBy: activeUser.name, handledDate: today }
+            ? { ...r, status: 'Issued', handledBy: activeUser.name, handledDate: today, updatedAt: nowIso }
             : r
         ),
         auditLogs: [log, ...prev.auditLogs],
@@ -4031,15 +4449,17 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
     const unitCostUsed = round2(consumedCost / req.quantity);
 
+    const nowIso = new Date().toISOString();
     const updatedItem: InventoryItem = {
       ...target,
       quantity: round2(target.quantity - req.quantity),
       layers: remainingLayers.slice(-LIMITS.LAYERS),
       lastUpdated: today,
+      storeUpdatedAt: nowIso,
     };
 
     const movement: StockMovement = {
-      id: sanitizeId(`mov-req-${Date.now()}`),
+      id: nextUniqueId('mov-req'),
       date: today,
       type: 'stock_out',
       itemId: target.id,
@@ -4052,7 +4472,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       staffName: req.requestedBy,
       notes: `Handover ${req.id}${req.notes ? ` · ${req.notes}` : ''}`,
       recordedBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -4067,7 +4487,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       movements: [movement, ...prev.movements],
       requisitions: prev.requisitions.map((r) =>
         r.id === reqId
-          ? { ...r, status: 'Issued', handledBy: activeUser.name, handledDate: today }
+          ? { ...r, status: 'Issued', handledBy: activeUser.name, handledDate: today, updatedAt: nowIso }
           : r
       ),
       auditLogs: [log, ...prev.auditLogs],
@@ -4138,11 +4558,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `Rejected handover request for ${req.quantity} ${req.unit} of ${req.itemName} requested by ${req.requestedBy}`
     );
 
+    const nowIso = new Date().toISOString();
     setDb((prev) => ({
       ...prev,
       requisitions: prev.requisitions.map((r) =>
         r.id === reqId
-          ? { ...r, status: 'Rejected', handledBy: activeUser.name, handledDate: today }
+          ? { ...r, status: 'Rejected', handledBy: activeUser.name, handledDate: today, updatedAt: nowIso }
           : r
       ),
       auditLogs: [log, ...prev.auditLogs],
@@ -4628,6 +5049,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const modifiedInventory: InventoryItem[] = [];
     const nextInventory = db.inventory.map((inv) => {
       const kUse = kitchenNeed.get(inv.id) ?? 0;
@@ -4645,12 +5067,14 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         barQty: nextB,
         jebenaQty: nextJ,
         lastUpdated: today,
+        ...(kUse > 0 ? { kitchenUpdatedAt: nowIso } : {}),
+        ...(bUse > 0 ? { barUpdatedAt: nowIso } : {}),
+        ...(jUse > 0 ? { jebenaUpdatedAt: nowIso } : {}),
       };
       modifiedInventory.push(updated);
       return updated;
     });
 
-    const nowIso = new Date().toISOString();
     const paidBill: PosBill = {
       ...bill,
       status: 'Paid',
@@ -4663,7 +5087,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const newTransactions: FinancialTransaction[] = [];
     if (foodNet > 0) {
       newTransactions.push({
-        id: sanitizeId(`tx-pos-f-${Date.now()}`),
+        id: nextUniqueId('tx-pos-f'),
         date: today,
         type: 'income',
         category: 'Restaurant / Food Sales',
@@ -4679,7 +5103,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     if (barNet > 0) {
       newTransactions.push({
-        id: sanitizeId(`tx-pos-b-${Date.now() + 1}`),
+        id: nextUniqueId('tx-pos-b'),
         date: today,
         type: 'income',
         category: 'Bar / Beverage Sales',
@@ -4780,7 +5204,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ? 'bar'
         : 'kitchen';
     const nextItem: MenuItem = {
-      id: payload.id ? sanitizeId(payload.id) : sanitizeId(`mnu-${Date.now()}`),
+      id: payload.id ? sanitizeId(payload.id) : nextUniqueId('mnu'),
       code: payload.code.trim().toUpperCase(),
       name: payload.name.trim(),
       amharicName: payload.amharicName.trim() || payload.name.trim(),
@@ -4789,6 +5213,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       price: round2(payload.price),
       available: payload.available,
       recipe: payload.recipe.filter((r) => r.inventoryItemId && r.quantityPerUnit > 0),
+      updatedAt: new Date().toISOString(),
     };
 
     const isUpdate = Boolean(payload.id && db.menuItems.some((m) => m.id === nextItem.id));
@@ -4847,7 +5272,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isAuthenticated) return;
     const item = db.menuItems.find((m) => m.id === menuId);
     if (!item) return;
-    const nextItem: MenuItem = { ...item, available: !item.available };
+    const nextItem: MenuItem = {
+      ...item,
+      available: !item.available,
+      updatedAt: new Date().toISOString(),
+    };
     const log = createAuditLog(
       'Menu',
       'UPDATE',
@@ -4904,6 +5333,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...item,
       available: isCurrentlyUnavailableToday ? true : item.available,
       unavailableDate: isCurrentlyUnavailableToday ? undefined : today,
+      updatedAt: new Date().toISOString(),
     };
     const log = createAuditLog(
       'Menu',
@@ -4985,7 +5415,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const totalCost = round2(payload.quantity * payload.unitCost);
     const nowIso = new Date().toISOString();
     const purchase: StorePurchase = {
-      id: sanitizeId(`sp-${Date.now()}`),
+      id: nextUniqueId('sp'),
       date: payload.date || getTodayISO(),
       itemId: item.id,
       itemName: item.name,
@@ -4998,12 +5428,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       recordedBy: activeUser.name,
       status: 'Pending Store Receipt',
       notes: payload.notes?.trim() || undefined,
+      updatedAt: nowIso,
       createdAt: nowIso,
     };
 
     const financeTx: FinancialTransaction | null = payload.postExpenseToFinance
       ? {
-          id: sanitizeId(`tx-sp-${Date.now()}`),
+          id: nextUniqueId('tx-sp'),
           date: purchase.date,
           type: 'expense',
           category: 'Stock Purchase',
@@ -5065,13 +5496,14 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!target) return { ok: false, error: 'Inventory item not found.' };
 
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const oldVal = target.quantity * target.wacCost;
     const newQty = round2(target.quantity + purchase.quantity);
     const newWac = newQty > 0 ? round2((oldVal + purchase.totalCost) / newQty) : purchase.unitCost;
     const nextLayers: CostLayer[] = [
       ...target.layers,
       {
-        id: sanitizeId(`lay-sp-${Date.now()}`),
+        id: nextUniqueId('lay-sp'),
         date: today,
         qtyRemaining: purchase.quantity,
         unitCost: purchase.unitCost,
@@ -5085,10 +5517,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       wacCost: newWac,
       layers: nextLayers,
       lastUpdated: today,
+      storeUpdatedAt: nowIso,
     };
 
     const movement: StockMovement = {
-      id: sanitizeId(`mov-sp-${Date.now()}`),
+      id: nextUniqueId('mov-sp'),
       date: today,
       type: 'stock_in',
       itemId: target.id,
@@ -5100,7 +5533,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       supplierName: purchase.supplierName,
       invoiceNumber: purchase.invoiceNumber || purchase.id,
       recordedBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -5113,7 +5546,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...prev,
       storePurchases: prev.storePurchases.map((p) =>
         p.id === purchaseId
-          ? { ...p, status: 'Received', receivedBy: activeUser.name, receivedDate: today }
+          ? {
+              ...p,
+              status: 'Received',
+              receivedBy: activeUser.name,
+              receivedDate: today,
+              updatedAt: nowIso,
+            }
           : p
       ),
       inventory: prev.inventory.map((i) => (i.id === target.id ? updatedItem : i)),
@@ -5237,6 +5676,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Reconciliation record not found or already confirmed.' };
     }
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const log = createAuditLog(
       'Owner/Manager',
       'APPROVE',
@@ -5247,7 +5687,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...prev,
       storeReconciliations: prev.storeReconciliations.map((r) =>
         r.id === reconciliationId
-          ? { ...r, status: 'Reconciled', confirmedBy: activeUser.name, confirmedDate: today }
+          ? {
+              ...r,
+              status: 'Reconciled',
+              confirmedBy: activeUser.name,
+              confirmedDate: today,
+              updatedAt: nowIso,
+            }
           : r
       ),
       auditLogs: [log, ...prev.auditLogs],
@@ -5281,6 +5727,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const targetItem = db.inventory.find((i) => i.id === req.itemId);
     let updatedItem: InventoryItem | null = null;
     if (
@@ -5304,6 +5751,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ? round2((targetItem.jebenaQty ?? 0) + req.quantity)
             : targetItem.jebenaQty ?? 0,
         lastUpdated: today,
+        ...(req.department === 'Kitchen'
+          ? { kitchenUpdatedAt: nowIso }
+          : req.department === 'Bar'
+          ? { barUpdatedAt: nowIso }
+          : { jebenaUpdatedAt: nowIso }),
       };
     }
 
@@ -5319,7 +5771,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ? prev.inventory.map((i) => (i.id === updatedItem!.id ? updatedItem! : i))
         : prev.inventory,
       requisitions: prev.requisitions.map((r) =>
-        r.id === reqId ? { ...r, status: 'Received' } : r
+        r.id === reqId ? { ...r, status: 'Received', updatedAt: nowIso } : r
       ),
       auditLogs: [log, ...prev.auditLogs],
     }));
@@ -5404,6 +5856,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...inv,
         barQty: nextBar,
         lastUpdated: saleDate,
+        barUpdatedAt: nowIso,
       };
       modifiedInventory.push(updated);
       return updated;
@@ -5411,7 +5864,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const primaryInvId = menu.recipe[0]?.inventoryItemId;
     const barSale: BarSale = {
-      id: sanitizeId(`bar-${Date.now()}`),
+      id: nextUniqueId('bar'),
       bonoNumber: resolvedBono,
       date: saleDate,
       menuItemId: menu.id,
@@ -5424,6 +5877,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...(isCredit ? { isCredit: true, creditParty: creditParty?.trim(), creditSettled: false } : {}),
       cashierStatus: 'Pending Cashier',
       recordedBy: activeUser.name,
+      updatedAt: nowIso,
       createdAt: nowIso,
     };
 
@@ -5522,7 +5976,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             : `Duplicate Bank / Telebirr reference "${bonoRef}" already used in ${dupRef.existingSource}.`,
       };
     }
-    const txId = sanitizeId(`tx-bar-${Date.now()}`);
+    const txId = nextUniqueId('tx-bar');
     const tx: FinancialTransaction = {
       id: txId,
       date: txDate,
@@ -5538,6 +5992,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...(effectiveCredit ? { isCredit: true, creditParty: effectiveParty, creditSettled: false } : {}),
       recordedBy: activeUser.name,
       approvedBy: activeUser.name,
+      updatedAt: nowIso,
       createdAt: nowIso,
     };
 
@@ -5563,6 +6018,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               syncedBy: activeUser.name,
               syncedAt: nowIso,
               transactionId: txId,
+              updatedAt: nowIso,
             }
           : b
       ),
@@ -5649,6 +6105,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               handedOverToCashier: true,
               handedOverAt: nowIso,
               handedOverBy: activeUser.name,
+              updatedAt: nowIso,
             }
           : b
       ),
@@ -5722,12 +6179,15 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               voidReason: reason.trim(),
               voidedBy: activeUser.name,
               voidedAt: nowIso,
+              updatedAt: nowIso,
             }
           : b
       ),
       transactions: linkedTx
         ? prev.transactions.map((t) =>
-            t.id === linkedTx.id ? { ...t, status: 'Rejected', approvedBy: activeUser.name } : t
+            t.id === linkedTx.id
+              ? { ...t, status: 'Rejected', approvedBy: activeUser.name, updatedAt: nowIso }
+              : t
           )
         : prev.transactions,
       auditLogs: [log, ...prev.auditLogs],
@@ -5806,9 +6266,10 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ? 'BT'
         : 'BN';
 
+    const nowIso = new Date().toISOString();
     const totalAmount = round2(menu.price * quantity);
     const bono: KitchenBonoOrder = {
-      id: sanitizeId(`bono-${Date.now()}`),
+      id: nextUniqueId('bono'),
       bonoNumber: bonoNumber.trim() || `${defaultPrefix}-${Date.now().toString().slice(-4)}`,
       ticketType: resolvedType,
       date: bonoDate,
@@ -5820,7 +6281,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...(isCredit ? { isCredit: true, creditParty: creditParty?.trim(), creditSettled: false } : {}),
       recordedBy: activeUser.name,
       cashierStatus: 'Pending Cashier',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     // Deduct recipe ingredients strictly from jebenaQty (for Jebena Buna) or kitchenQty (for Kitchen/Butchery) — never Main Store or Bar
@@ -5850,6 +6312,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         kitchenQty: nextK,
         jebenaQty: nextJ,
         lastUpdated: bonoDate,
+        ...(isJebena ? { jebenaUpdatedAt: nowIso } : { kitchenUpdatedAt: nowIso }),
       };
       modifiedInventory.push(updated);
       return updated;
@@ -5972,7 +6435,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const nowIso = new Date().toISOString();
     const tx: FinancialTransaction = {
-      id: sanitizeId(`tx-bono-${Date.now()}`),
+      id: nextUniqueId('tx-bono'),
       date: txDate,
       type: 'income',
       category: 'Food Sales',
@@ -5987,6 +6450,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       recordedBy: activeUser.name,
       approvedBy: activeUser.name,
       createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -6010,6 +6474,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 : { isCredit: false }),
               syncedBy: activeUser.name,
               syncedAt: nowIso,
+              updatedAt: nowIso,
             }
           : k
       ),
@@ -6083,12 +6548,15 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               voidReason: reason.trim(),
               voidedBy: activeUser.name,
               voidedAt: nowIso,
+              updatedAt: nowIso,
             }
           : k
       ),
       transactions: linkedTx
         ? prev.transactions.map((t) =>
-            t.id === linkedTx.id ? { ...t, status: 'Rejected', approvedBy: activeUser.name } : t
+            t.id === linkedTx.id
+              ? { ...t, status: 'Rejected', approvedBy: activeUser.name, updatedAt: nowIso }
+              : t
           )
         : prev.transactions,
       auditLogs: [log, ...prev.auditLogs],
@@ -6136,7 +6604,25 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Only Owner or Manager can allocate cashier float and bonos.' };
     }
     if (isDateLocked(date)) return { ok: false, error: `Date ${date} is locked.` };
-    const cashier = db.users.find((user) => user.id === cashierId && user.active && user.role === 'cashier');
+    const existingCashier = db.users.find(
+      (user) => user.id === cashierId && user.active && user.role === 'cashier'
+    );
+    const hasAnyActiveCashier = db.users.some((u) => u.active && u.role === 'cashier');
+    const cashierRoleCfg = (db.rolePermissions ?? []).find((rp) => rp.role === 'cashier');
+    const cashier: SystemUser | undefined =
+      existingCashier ??
+      (cashierId === 'usr-cashier' && !hasAnyActiveCashier && cashierRoleCfg?.active !== false
+        ? {
+            id: 'usr-cashier',
+            username: cashierRoleCfg?.roleUsername || DEFAULT_ROLE_USERNAMES.cashier,
+            name: 'Cashier (Default Role)',
+            amharicName: 'ገንዘብ ተቀባይ',
+            email: 'cashier@sidamarediethotel.et',
+            phone: '',
+            role: 'cashier',
+            active: true,
+          }
+        : undefined);
     if (!cashier) return { ok: false, error: 'Select an active cashier.' };
     if (!Number.isFinite(startingCash) || startingCash < 0) {
       return { ok: false, error: 'Enter a valid non-negative starting cash amount.' };
@@ -6168,9 +6654,10 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       normalizedLines.reduce((sum, line) => sum + line.quantity * line.bonoValue, 0)
     );
     const averageValue = totalQuantity > 0 ? round2(totalFaceValue / totalQuantity) : 0;
+    const nowIso = new Date().toISOString();
 
     const entry: BonoHandoverEntry = {
-      id: sanitizeId(`bho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+      id: nextUniqueId('bho'),
       date,
       eventType: 'allocation',
       status: 'Pending Cashier Acceptance',
@@ -6183,7 +6670,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       startingCash: round2(startingCash),
       highValueAlert: isHighValueBonoEntry(normalizedLines, averageValue),
       createdBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     const denomText =
       normalizedLines.length > 0 ? formatDenominationSummary(normalizedLines) : '0 bonos';
@@ -6212,7 +6700,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const acceptBonoAllocation: HotelContextValue['acceptBonoAllocation'] = (entryId) => {
     if (!isAuthenticated || activeUser.role !== 'cashier') return { ok: false, error: 'Sign in as the assigned cashier to accept this allocation.' };
     const entry = db.bonoHandoverEntries.find((item) => item.id === entryId);
-    if (!entry || entry.eventType !== 'allocation' || entry.status !== 'Pending Cashier Acceptance' || entry.cashierId !== activeUser.id) {
+    if (!entry || entry.eventType !== 'allocation' || entry.status !== 'Pending Cashier Acceptance' || !matchesCashierEntry(entry.cashierId)) {
       return { ok: false, error: 'Allocation not found, already accepted, or assigned to another cashier.' };
     }
     const acceptedAt = new Date().toISOString();
@@ -6226,7 +6714,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDb((prev) => ({
       ...prev,
       bonoHandoverEntries: prev.bonoHandoverEntries.map((item) => item.id === entryId
-        ? { ...item, status: 'Accepted', acceptedBy: activeUser.name, acceptedAt }
+        ? { ...item, status: 'Accepted', acceptedBy: activeUser.name, acceptedAt, updatedAt: acceptedAt }
         : item),
       auditLogs: [log, ...prev.auditLogs],
     }));
@@ -6256,7 +6744,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const waiter = findActiveWaiterById(waiterId, db.employees, db.users);
     if (!waiter) return { ok: false, error: 'Select an active waiter.' };
 
-    const stockByDenom = computeCashierBonoStockByDenom(db.bonoHandoverEntries, activeUser.id);
+    const stockByDenom = computeCashierBonoStockByDenom(db.bonoHandoverEntries, matchesCashierEntry);
     if (stockByDenom.size === 0) {
       return { ok: false, error: 'No bonos available in cashier stock. Accept an allocation first.' };
     }
@@ -6306,8 +6794,9 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
     const avgValue = totalQty > 0 ? round2(totalVal / totalQty) : 0;
 
+    const nowIso = new Date().toISOString();
     const entry: BonoHandoverEntry = {
-      id: sanitizeId(`bho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+      id: nextUniqueId('bho'),
       date,
       eventType: 'waiter_issue',
       status: 'Issued',
@@ -6320,7 +6809,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       denominations: normalizedLines,
       highValueAlert: isHighValueBonoEntry(normalizedLines, avgValue),
       createdBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     const log = createAuditLog(
       'Cashier',
@@ -6360,7 +6850,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const waiter = findActiveWaiterById(waiterId, db.employees, db.users);
     if (!waiter) return { ok: false, error: 'Select an active waiter.' };
 
-    const heldByDenom = computeWaiterBonoStockByDenom(db.bonoHandoverEntries, activeUser.id, waiterId);
+    const heldByDenom = computeWaiterBonoStockByDenom(db.bonoHandoverEntries, matchesCashierEntry, waiterId);
     if (heldByDenom.size === 0) {
       return { ok: false, error: 'This waiter has no bonos to settle.' };
     }
@@ -6422,11 +6912,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const nowIso = new Date().toISOString();
-    const entryId = sanitizeId(`bho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-    const txId =
-      collected > 0
-        ? sanitizeId(`tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
-        : undefined;
+    const entryId = nextUniqueId('bho');
+    const txId = collected > 0 ? nextUniqueId('tx') : undefined;
 
     const salesBreakdown = settlementLines
       .filter((l) => (l.usedBonos ?? 0) > 0)
@@ -6452,6 +6939,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             recordedBy: activeUser.name,
             approvedBy: activeUser.name,
             createdAt: nowIso,
+            updatedAt: nowIso,
           }
         : null;
 
@@ -6477,6 +6965,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       highValueAlert: isHighValueBonoEntry(settlementLines, weightedBonoValue),
       createdBy: activeUser.name,
       createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -6569,8 +7058,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const nowIso = new Date().toISOString();
-    const entryId = sanitizeId(`bho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-    const txId = sanitizeId(`tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const entryId = nextUniqueId('bho');
+    const txId = nextUniqueId('tx');
     const denomText = formatDenominationSummary(normalizedLines);
 
     const tx: FinancialTransaction = {
@@ -6592,6 +7081,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       recordedBy: activeUser.name,
       approvedBy: activeUser.name,
       createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const entry: BonoHandoverEntry = {
@@ -6617,6 +7107,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       highValueAlert: isHighValueBonoEntry(normalizedLines, avgValue),
       createdBy: activeUser.name,
       createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -6675,7 +7166,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (normalizedLines.length === 0) {
       return { ok: false, error: 'Enter at least one bono denomination to roll over.' };
     }
-    const heldByDenom = computeWaiterBonoStockByDenom(db.bonoHandoverEntries, activeUser.id, fromWaiterId);
+    const heldByDenom = computeWaiterBonoStockByDenom(db.bonoHandoverEntries, matchesCashierEntry, fromWaiterId);
     for (const l of normalizedLines) {
       const avail = heldByDenom.get(l.bonoValue) ?? 0;
       if (l.quantity > avail) {
@@ -6689,7 +7180,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const faceValue = computeLinesFaceValue(normalizedLines);
     const totalQty = normalizedLines.reduce((s, l) => s + l.quantity, 0);
     const avgValue = totalQty > 0 ? round2(faceValue / totalQty) : 0;
-    const entryId = sanitizeId(`bho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const nowIso = new Date().toISOString();
+    const entryId = nextUniqueId('bho');
 
     const entry: BonoHandoverEntry = {
       id: entryId,
@@ -6711,7 +7203,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       highValueAlert: isHighValueBonoEntry(normalizedLines, avgValue),
       notes: notes?.trim() || 'Carryover: Unpaid table open order bono rollover',
       createdBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -6766,7 +7259,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...prev,
       bonoHandoverEntries: prev.bonoHandoverEntries.map((item) =>
         item.id === entryId
-          ? { ...item, carryoverAccepted: true, acceptedBy: activeUser.name, acceptedAt }
+          ? { ...item, carryoverAccepted: true, acceptedBy: activeUser.name, acceptedAt, updatedAt: acceptedAt }
           : item
       ),
       auditLogs: [log, ...prev.auditLogs],
@@ -6816,7 +7309,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const faceValue = computeLinesFaceValue(normalizedLines);
     const totalQty = normalizedLines.reduce((s, l) => s + l.quantity, 0);
     const avgValue = totalQty > 0 ? round2(faceValue / totalQty) : 0;
-    const entryId = sanitizeId(`bho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const entryId = nextUniqueId('bho');
     const primaryCashier = db.users.find((u) => u.active && u.role === 'cashier') ?? activeUser;
     const openedAt = new Date().toISOString();
 
@@ -6839,6 +7332,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       notes: notes?.trim() || `${station} Locked Drop Box Physical Count`,
       createdBy: activeUser.name,
       createdAt: openedAt,
+      updatedAt: openedAt,
     };
 
     const log = createAuditLog(
@@ -6884,7 +7378,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     const batchDate = date || getTodayISO();
     const entry: JebenaBatchEntry = {
-      id: sanitizeId(`jbn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+      id: nextUniqueId('jbn'),
       date: batchDate,
       batchCount: cleanBatches,
       cupsEstimated:
@@ -6948,7 +7442,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const avgValue = totalQty > 0 ? round2(faceValue / totalQty) : faceValue;
     const waiter = waiterId ? findActiveWaiterById(waiterId, db.employees, db.users) : undefined;
     const primaryCashier = db.users.find((u) => u.active && u.role === 'cashier') ?? activeUser;
-    const entryId = sanitizeId(`bho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const nowIso = new Date().toISOString();
+    const entryId = nextUniqueId('bho');
 
     const entry: BonoHandoverEntry = {
       id: entryId,
@@ -6969,7 +7464,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       highValueAlert: isHighValueBonoEntry(normalizedLines, avgValue),
       notes: notes.trim(),
       createdBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -7019,9 +7515,9 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const activeWaiters = resolveActiveWaiters(db.employees, db.users);
-    const scopeCashierId = activeUser.role === 'cashier' ? activeUser.id : '';
+    const scopeCashierMatcher = activeUser.role === 'cashier' ? matchesCashierEntry : '';
     const unsettledWaiterFloats = activeWaiters.filter(
-      (w) => computeWaiterBonoStockByDenom(db.bonoHandoverEntries, scopeCashierId, w.id).size > 0
+      (w) => computeWaiterBonoStockByDenom(db.bonoHandoverEntries, scopeCashierMatcher, w.id).size > 0
     );
     const unconfirmedCarryovers = db.bonoHandoverEntries.filter(
       (e) => e.eventType === 'shift_rollover' && e.carryover && !e.carryoverAccepted
@@ -7054,7 +7550,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const cashDigitalTotal = round2(netHandoverAmount - creditTotal);
 
     const handover: CashierHandover = {
-      id: sanitizeId(`ch-${Date.now()}`),
+      id: nextUniqueId('ch'),
       date,
       totalIncome,
       totalExpense,
@@ -7188,9 +7684,10 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }) => {
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const netBalance = round2(totalIncome - totalExpense);
     const sub: FinanceOwnerSubmission = {
-      id: sanitizeId(`fsub-${Date.now()}`),
+      id: nextUniqueId('fsub'),
       date: today,
       periodLabel: periodLabel.trim() || `Daily Finance Summary (${today})`,
       totalIncome: round2(totalIncome),
@@ -7199,7 +7696,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       submittedBy: activeUser.name,
       notes: notes?.trim() || undefined,
       status: 'Submitted to Owner',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -7241,6 +7739,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Submission not found or already acknowledged.' };
     }
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const log = createAuditLog(
       'Owner/Manager',
       'APPROVE',
@@ -7256,6 +7755,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               status: 'Acknowledged by Owner',
               acknowledgedBy: activeUser.name,
               acknowledgedDate: today,
+              updatedAt: nowIso,
             }
           : f
       ),
@@ -7305,16 +7805,25 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `${activeUser.name} approved ${run.monthLabel} payroll (${run.totalNetPay.toLocaleString()} ETB net pay)`
     );
 
+    const nowIso = new Date().toISOString();
     setDb((prev) => ({
       ...prev,
       payrollRuns: prev.payrollRuns.map((r) =>
         r.id === runId
-          ? { ...r, approvalStatus: 'Approved', approvedBy: activeUser.name, approvedDate: today }
+          ? {
+              ...r,
+              approvalStatus: 'Approved',
+              approvedBy: activeUser.name,
+              approvedDate: today,
+              updatedAt: nowIso,
+            }
           : r
       ),
       transactions: linkedTx
         ? prev.transactions.map((t) =>
-            t.id === linkedTx.id ? { ...t, status: 'Approved', approvedBy: activeUser.name } : t
+            t.id === linkedTx.id
+              ? { ...t, status: 'Approved', approvedBy: activeUser.name, updatedAt: nowIso }
+              : t
           )
         : prev.transactions,
       auditLogs: [log, ...prev.auditLogs],
@@ -7364,12 +7873,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!partyName.trim()) return { ok: false, error: 'Party / Counter name is required.' };
 
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const entryDate = date || today;
     const isBarSelfReturn =
       activeUser.role === 'barman' && direction === 'Returned' && partyType === 'Bar';
 
     const entry: BottleReturnEntry = {
-      id: sanitizeId(`br-${Date.now()}`),
+      id: nextUniqueId('br'),
       date: entryDate,
       itemId: item.id,
       itemName: item.name,
@@ -7386,7 +7896,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...(isBarSelfReturn ? {} : { confirmedBy: activeUser.name, confirmedDate: today }),
       lastUpdated: today,
       updatedBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -7429,6 +7940,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Bottle return entry not found or already confirmed.' };
     }
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const log = createAuditLog(
       'Store',
       'APPROVE',
@@ -7448,6 +7960,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               confirmedDate: today,
               lastUpdated: today,
               updatedBy: activeUser.name,
+              updatedAt: nowIso,
             }
           : e
       ),
@@ -7505,6 +8018,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const nextProgress: BottleReturnProgress =
       nextReturned >= total ? 'Full Return' : nextReturned > 0 ? 'Partial Return' : 'Pending';
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
 
     const log = createAuditLog(
       entry.partyType === 'Customer' ? 'Bar' : 'Store',
@@ -7525,6 +8039,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               confirmedDate: e.confirmedDate ?? today,
               lastUpdated: today,
               updatedBy: activeUser.name,
+              updatedAt: nowIso,
             }
           : e
       ),
@@ -7565,6 +8080,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: 'Credit transaction not found or already settled.' };
     }
     const today = getTodayISO();
+    const nowIso = new Date().toISOString();
     const log = createAuditLog(
       'Cashier',
       'APPROVE',
@@ -7575,7 +8091,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ...prev,
       transactions: prev.transactions.map((t) =>
         t.id === txId
-          ? { ...t, creditSettled: true, settledDate: today, paymentMethod }
+          ? { ...t, creditSettled: true, settledDate: today, paymentMethod, updatedAt: nowIso }
           : t
       ),
       auditLogs: [log, ...prev.auditLogs],
@@ -7668,25 +8184,20 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // HR & Payroll
   // =========================================================================
 
-  const addEmployee: HotelContextValue['addEmployee'] = (emp) => {
-    if (!isAuthenticated) return;
+  const addEmployee: HotelContextValue['addEmployee'] = async (emp) => {
+    if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     const created: Employee = {
       ...emp,
-      id: sanitizeId(`emp-${Date.now()}`),
+      id: nextUniqueId('emp'),
     };
     const log = createAuditLog(
       'Payroll',
       'CREATE',
       `Added staff member ${created.name} (${created.employeeCode}) — Basic Salary ${created.basicSalary.toLocaleString()} ETB`
     );
-    setDb((prev) => ({
-      ...prev,
-      employees: [created, ...prev.employees],
-      auditLogs: [log, ...prev.auditLogs],
-    }));
 
-    if (workspaceOwnerUid) {
-      persistFirestore(
+    if (firebaseUser && workspaceOwnerUid) {
+      const fsRes = await commitFirestoreStrict(
         [
           (b) =>
             b.set(
@@ -7701,29 +8212,34 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ],
         `employees/${created.id}`
       );
+      if (!fsRes.ok) {
+        return { ok: false, error: fsRes.error || 'Failed to save employee to Firestore.' };
+      }
     }
+
+    const nextState: HotelDatabase = {
+      ...dbRef.current,
+      employees: [created, ...dbRef.current.employees],
+      deletedEmployeeIds: (dbRef.current.deletedEmployeeIds ?? []).filter((d) => d !== created.id),
+      auditLogs: [log, ...dbRef.current.auditLogs],
+    };
+    setDb(nextState);
+    await flushOpsStateToServer(nextState, false);
+    return { ok: true, employee: created };
   };
 
-  const updateEmployeeStatus: HotelContextValue['updateEmployeeStatus'] = (id, status) => {
-    if (!isAuthenticated) return;
-    const emp = db.employees.find((e) => e.id === id);
-    if (!emp) return;
+  const updateEmployeeStatus: HotelContextValue['updateEmployeeStatus'] = async (id, status) => {
+    if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
+    const emp = dbRef.current.employees.find((e) => e.id === id);
+    if (!emp) return { ok: false, error: 'Employee not found.' };
     const log = createAuditLog('Payroll', 'UPDATE', `Updated ${emp.name} status to ${status}`);
 
-    setDb((prev) => ({
-      ...prev,
-      employees: prev.employees.map((e) => (e.id === id ? { ...e, status } : e)),
-      auditLogs: [log, ...prev.auditLogs],
-    }));
-
-    if (workspaceOwnerUid) {
-      persistFirestore(
+    if (firebaseUser && workspaceOwnerUid) {
+      const empRef = doc(firestoreDb, 'employees', sanitizeId(id));
+      const updatedEmp = { ...emp, status };
+      const fsRes = await commitFirestoreStrict(
         [
-          (b) =>
-            b.update(doc(firestoreDb, 'employees', sanitizeId(id)), {
-              status,
-              updatedAt: serverTimestamp(),
-            }),
+          (b) => b.set(empRef, toEmployeePayload(updatedEmp, workspaceOwnerUid, false), { merge: true }),
           (b) =>
             b.set(
               doc(firestoreDb, 'audit_logs', log.id),
@@ -7732,18 +8248,30 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ],
         `employees/${id}`
       );
+      if (!fsRes.ok) {
+        return { ok: false, error: fsRes.error || 'Failed to update employee status in Firestore.' };
+      }
     }
+
+    const nextState: HotelDatabase = {
+      ...dbRef.current,
+      employees: dbRef.current.employees.map((e) => (e.id === id ? { ...e, status } : e)),
+      auditLogs: [log, ...dbRef.current.auditLogs],
+    };
+    setDb(nextState);
+    await flushOpsStateToServer(nextState, false);
+    return { ok: true };
   };
 
-  const deleteEmployee: HotelContextValue['deleteEmployee'] = (id) => {
+  const deleteEmployee: HotelContextValue['deleteEmployee'] = async (id) => {
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     if (!permissions.canRunPayroll && !permissions.canApproveOwnerRequests) {
       return { ok: false, error: 'Only Owner, Manager, or Finance can delete staff records.' };
     }
-    const emp = db.employees.find((e) => e.id === id);
+    const emp = dbRef.current.employees.find((e) => e.id === id);
     if (!emp) return { ok: false, error: 'Employee not found.' };
 
-    const hasActiveLoan = db.loans.some(
+    const hasActiveLoan = dbRef.current.loans.some(
       (l) => l.employeeId === id && l.status === 'Active' && l.remainingBalance > 0
     );
     if (hasActiveLoan) {
@@ -7762,14 +8290,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `Deleted employee ${emp.name} (${emp.employeeCode})`
     );
 
-    setDb((prev) => ({
-      ...prev,
-      employees: prev.employees.filter((e) => e.id !== id),
-      auditLogs: [log, ...prev.auditLogs],
-    }));
-
-    if (workspaceOwnerUid) {
-      persistFirestore(
+    if (firebaseUser && workspaceOwnerUid) {
+      const fsRes = await commitFirestoreStrict(
         [
           (b) => b.delete(doc(firestoreDb, 'employees', sanitizeId(id))),
           (b) =>
@@ -7780,7 +8302,20 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ],
         `employees/${id}`
       );
+      if (!fsRes.ok) {
+        return { ok: false, error: fsRes.error || 'Failed to delete employee from Firestore.' };
+      }
     }
+
+    replaceAllPendingRef.current = true;
+    const nextState: HotelDatabase = {
+      ...dbRef.current,
+      employees: dbRef.current.employees.filter((e) => e.id !== id),
+      deletedEmployeeIds: Array.from(new Set([...(dbRef.current.deletedEmployeeIds ?? []), id])),
+      auditLogs: [log, ...dbRef.current.auditLogs],
+    };
+    setDb(nextState);
+    await flushOpsStateToServer(nextState, true);
 
     return { ok: true };
   };
@@ -7791,7 +8326,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!emp) return;
 
     const newLoan: StaffLoan = {
-      id: sanitizeId(`loan-${Date.now()}`),
+      id: nextUniqueId('loan'),
       employeeId: emp.id,
       employeeName: emp.name,
       type: payload.type,
@@ -7894,8 +8429,9 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       computePayrollLine(emp, db.loans, adjustments[emp.id], globalPensionEnabled)
     );
 
+    const nowIso = new Date().toISOString();
     const run: PayrollRun = {
-      id: sanitizeId(`pay-${Date.now()}`),
+      id: nextUniqueId('pay'),
       monthKey,
       monthLabel: monthKey,
       processedDate: getTodayISO(),
@@ -7908,6 +8444,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       totalNetPay: round2(lines.reduce((s, l) => s + l.netPay, 0)),
       approvalStatus: 'Pending Owner Approval',
       lines: lines.slice(0, LIMITS.PAYROLL_LINES),
+      updatedAt: nowIso,
     };
 
     const loanUpdates: StaffLoan[] = [];
@@ -7929,7 +8466,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const totalPayrollExpense = round2(run.totalGross + run.totalEmployerPension);
     const payrollExpenseTx: FinancialTransaction = {
-      id: sanitizeId(`tx-pay-${Date.now()}`),
+      id: nextUniqueId('tx-pay'),
       date: getTodayISO(),
       type: 'expense',
       category: 'Payroll & Benefits',
@@ -7939,7 +8476,8 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       referenceNo: `PAY-${monthKey}`,
       status: 'Pending',
       recordedBy: activeUser.name,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -8024,14 +8562,16 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       permissions.canApproveExpenses ||
       (payload.category === 'Petty Cash' && payload.amount <= 2000);
 
+    const nowIso = new Date().toISOString();
     const newTx: FinancialTransaction = {
       ...payload,
-      id: sanitizeId(`tx-${Date.now()}`),
+      id: nextUniqueId('tx'),
       status: isAutoApproved ? 'Approved' : 'Pending',
       ...(payload.isCredit ? { creditSettled: payload.creditSettled ?? false } : {}),
       recordedBy: activeUser.name,
       approvedBy: isAutoApproved ? activeUser.name : undefined,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const log = createAuditLog(
@@ -8085,10 +8625,11 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `${status} expense ${tx.referenceNo} (${tx.amount.toLocaleString()} ETB — ${tx.description})`
     );
 
+    const nowIso = new Date().toISOString();
     setDb((prev) => ({
       ...prev,
       transactions: prev.transactions.map((t) =>
-        t.id === id ? { ...t, status, approvedBy: activeUser.name } : t
+        t.id === id ? { ...t, status, approvedBy: activeUser.name, updatedAt: nowIso } : t
       ),
       auditLogs: [log, ...prev.auditLogs],
     }));
@@ -8250,31 +8791,40 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `Added system user ${newUser.name} (${cleanUsername || newUser.email}) with role ${newUser.role}`
     );
 
-    setDb((prev) => ({
-      ...prev,
-      users: [...prev.users, newUser],
-      auditLogs: [log, ...prev.auditLogs],
-    }));
-
     if (firebaseUser && workspaceOwnerUid) {
-      runAsyncFirestore(
-        fsWriteBundle(
-          [
-            (b) =>
-              b.set(
-                doc(firestoreDb, 'system_users', newUser.id),
-                toSystemUserPayload(newUser, workspaceOwnerUid, true)
-              ),
-            (b) =>
-              b.set(
-                doc(firestoreDb, 'audit_logs', log.id),
-                toAuditPayload(log, workspaceOwnerUid)
-              ),
-          ],
-          `system_users/${newUser.id}`
-        ).then(() => syncUserGrantToFirestore(newUser, workspaceOwnerUid, firebaseUser.uid))
+      const fsRes = await commitFirestoreStrict(
+        [
+          (b) =>
+            b.set(
+              doc(firestoreDb, 'system_users', newUser.id),
+              toSystemUserPayload(newUser, workspaceOwnerUid, true)
+            ),
+          (b) =>
+            b.set(
+              doc(firestoreDb, 'audit_logs', log.id),
+              toAuditPayload(log, workspaceOwnerUid)
+            ),
+        ],
+        `system_users/${newUser.id}`
       );
+      if (!fsRes.ok) {
+        return { ok: false, error: fsRes.error || 'Failed to save staff account to Firestore.' };
+      }
+      if (isValidEmailFormat(newUser.email) && !newUser.email.endsWith('@sidamarediethotel.et')) {
+        await syncUserGrantToFirestore(newUser, workspaceOwnerUid, firebaseUser.uid).catch((err) => {
+          console.warn('Grant sync deferred:', err);
+        });
+      }
     }
+
+    const nextState: HotelDatabase = {
+      ...dbRef.current,
+      users: [...dbRef.current.users, newUser],
+      deletedUserIds: (dbRef.current.deletedUserIds ?? []).filter((d) => d !== newUser.id),
+      auditLogs: [log, ...dbRef.current.auditLogs],
+    };
+    setDb(nextState);
+    await flushOpsStateToServer(nextState, false);
 
     return { ok: true };
   };
@@ -8394,17 +8944,6 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `Updated user ${updatedUser.name} (${updatedUser.username || updatedUser.email}) -> Role: ${updatedUser.role}, Active: ${updatedUser.active}`
     );
 
-    setDb((prev) => ({
-      ...prev,
-      users: prev.users.map((u) => (u.id === id ? updatedUser : u)),
-      auditLogs: [log, ...prev.auditLogs],
-    }));
-
-    if (serverUser && serverUser.id === id) {
-      setServerUser(updatedUser);
-      setAuthRole(updatedUser.role);
-    }
-
     if (firebaseUser && workspaceOwnerUid) {
       const userDocRef = doc(firestoreDb, 'system_users', sanitizeId(id));
       const firestoreUpdates: Record<string, unknown> = {
@@ -8426,27 +8965,51 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (updates.customPermissions !== undefined)
         firestoreUpdates.customPermissions = updatedUser.customPermissions;
 
-      runAsyncFirestore(
-        getDoc(userDocRef).then((snap) =>
-          fsWriteBundle(
-            [
-              (b) =>
-                snap.exists()
-                  ? b.update(userDocRef, firestoreUpdates)
-                  : b.set(userDocRef, toSystemUserPayload(updatedUser, workspaceOwnerUid, true)),
-              (b) =>
-                b.set(
-                  doc(firestoreDb, 'audit_logs', log.id),
-                  toAuditPayload(log, workspaceOwnerUid)
-                ),
-            ],
-            `system_users/${id}`
-          )
-        ).then(() =>
-          syncUserGrantToFirestore(updatedUser, workspaceOwnerUid, firebaseUser.uid, target.email)
-        )
+      let existsInFirestore = true;
+      try {
+        const snap = await getDoc(userDocRef);
+        existsInFirestore = snap.exists();
+      } catch {
+        existsInFirestore = false;
+      }
+
+      const fsRes = await commitFirestoreStrict(
+        [
+          (b) =>
+            existsInFirestore
+              ? b.update(userDocRef, firestoreUpdates)
+              : b.set(userDocRef, toSystemUserPayload(updatedUser, workspaceOwnerUid, true)),
+          (b) =>
+            b.set(
+              doc(firestoreDb, 'audit_logs', log.id),
+              toAuditPayload(log, workspaceOwnerUid)
+            ),
+        ],
+        `system_users/${id}`
       );
+      if (!fsRes.ok) {
+        return { ok: false, error: fsRes.error || 'Failed to update staff account in Firestore.' };
+      }
+      if (isValidEmailFormat(updatedUser.email) && !updatedUser.email.endsWith('@sidamarediethotel.et')) {
+        await syncUserGrantToFirestore(updatedUser, workspaceOwnerUid, firebaseUser.uid, target.email).catch(
+          (err) => {
+            console.warn('Grant update deferred:', err);
+          }
+        );
+      }
     }
+
+    const nextState: HotelDatabase = {
+      ...dbRef.current,
+      users: dbRef.current.users.map((u) => (u.id === id ? updatedUser : u)),
+      auditLogs: [log, ...dbRef.current.auditLogs],
+    };
+    setDb(nextState);
+    if (serverUser && serverUser.id === id) {
+      setServerUser(updatedUser);
+      setAuthRole(updatedUser.role);
+    }
+    await flushOpsStateToServer(nextState, false);
 
     return { ok: true };
   };
@@ -8456,7 +9019,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!permissions.canManageUsers) {
       return { ok: false, error: 'Only Owner, Manager, or Administration can remove staff accounts.' };
     }
-    const target = db.users.find((u) => u.id === id);
+    const target = dbRef.current.users.find((u) => u.id === id);
     if (!target) return { ok: false, error: 'User not found.' };
     if (target.role === 'owner' || target.id === activeUser.id) {
       return { ok: false, error: 'Cannot delete the Owner or active session user.' };
@@ -8489,25 +9052,33 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `Removed system account ${target.name} (${target.role})`
     );
 
-    setDb((prev) => ({
-      ...prev,
-      users: prev.users.filter((u) => u.id !== id),
-      auditLogs: [log, ...prev.auditLogs],
-    }));
-
     if (firebaseUser && workspaceOwnerUid) {
-      runAsyncFirestore(
-        fsWriteBundle(
-          [
-            (b) => b.delete(doc(firestoreDb, 'system_users', sanitizeId(id))),
-            (b) => b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
-          ],
-          `system_users/${id}`
-        ).then(() =>
-          isValidEmailFormat(target.email) ? removeUserGrantFromFirestore(target.email) : undefined
-        )
+      const fsRes = await commitFirestoreStrict(
+        [
+          (b) => b.delete(doc(firestoreDb, 'system_users', sanitizeId(id))),
+          (b) => b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
+        ],
+        `system_users/${id}`
       );
+      if (!fsRes.ok) {
+        return { ok: false, error: fsRes.error || 'Failed to delete staff account from Firestore.' };
+      }
+      if (isValidEmailFormat(target.email)) {
+        await removeUserGrantFromFirestore(target.email).catch((err) => {
+          console.warn('Grant delete deferred:', err);
+        });
+      }
     }
+
+    replaceAllPendingRef.current = true;
+    const nextState: HotelDatabase = {
+      ...dbRef.current,
+      users: dbRef.current.users.filter((u) => u.id !== id),
+      deletedUserIds: Array.from(new Set([...(dbRef.current.deletedUserIds ?? []), id])),
+      auditLogs: [log, ...dbRef.current.auditLogs],
+    };
+    setDb(nextState);
+    await flushOpsStateToServer(nextState, true);
 
     return { ok: true };
   };
@@ -8692,39 +9263,48 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       `Onboarded ${cleanName} (@${cleanUsername}) as ${ROLE_DISPLAY_META[role].label} (${nextEmpCode})`
     );
 
-    setDb((prev) => ({
-      ...prev,
-      users: [...prev.users, newUser],
-      employees: [newEmployee, ...prev.employees],
-      auditLogs: [log, ...prev.auditLogs],
-      staffPurgedV3: true,
-    }));
-
     if (firebaseUser && workspaceOwnerUid) {
-      runAsyncFirestore(
-        fsWriteBundle(
-          [
-            (b) =>
-              b.set(
-                doc(firestoreDb, 'system_users', newUser.id),
-                toSystemUserPayload(newUser, workspaceOwnerUid, true)
-              ),
-            (b) =>
-              b.set(
-                doc(firestoreDb, 'employees', newEmployee.id),
-                toEmployeePayload(newEmployee, workspaceOwnerUid, true)
-              ),
-            (b) =>
-              b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
-          ],
-          `onboard-staff/${newUser.id}`
-        ).then(() =>
-          isValidEmailFormat(newUser.email) && !newUser.email.endsWith('@sidamarediethotel.et')
-            ? syncUserGrantToFirestore(newUser, workspaceOwnerUid, firebaseUser.uid)
-            : undefined
-        )
+      const fsRes = await commitFirestoreStrict(
+        [
+          (b) =>
+            b.set(
+              doc(firestoreDb, 'system_users', newUser.id),
+              toSystemUserPayload(newUser, workspaceOwnerUid, true)
+            ),
+          (b) =>
+            b.set(
+              doc(firestoreDb, 'employees', newEmployee.id),
+              toEmployeePayload(newEmployee, workspaceOwnerUid, true)
+            ),
+          (b) =>
+            b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid)),
+        ],
+        `onboard-staff/${newUser.id}`
       );
+      if (!fsRes.ok) {
+        return {
+          ok: false,
+          error: fsRes.error || 'Failed to persist new staff record to Firebase Firestore.',
+        };
+      }
+      if (isValidEmailFormat(newUser.email) && !newUser.email.endsWith('@sidamarediethotel.et')) {
+        await syncUserGrantToFirestore(newUser, workspaceOwnerUid, firebaseUser.uid).catch((err) => {
+          console.warn('Grant sync deferred:', err);
+        });
+      }
     }
+
+    const nextState: HotelDatabase = {
+      ...dbRef.current,
+      users: [...dbRef.current.users, newUser],
+      employees: [newEmployee, ...dbRef.current.employees],
+      deletedUserIds: (dbRef.current.deletedUserIds ?? []).filter((d) => d !== newUser.id),
+      deletedEmployeeIds: (dbRef.current.deletedEmployeeIds ?? []).filter((d) => d !== newEmployee.id),
+      auditLogs: [log, ...dbRef.current.auditLogs],
+      staffPurgedV3: true,
+    };
+    setDb(nextState);
+    await flushOpsStateToServer(nextState, false);
 
     return {
       ok: true,
@@ -8742,12 +9322,12 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         error:
           prefs.language === 'am'
             ? 'ሁሉንም ሰራተኞች ማጽዳት የሚችሉት ባለቤት ወይም ሥራ አስኪያጅ ብቻ ናቸው።'
-            : 'Only Owner or Manager can purge non-Owner/Manager staff accounts.',
+            : 'Only Owner or Manager can purge non-Owner staff accounts.',
         removedCount: 0,
       };
     }
 
-    let removedCount = db.users.filter((u) => u.role !== 'owner' && u.role !== 'manager').length;
+    let removedCount = dbRef.current.users.filter((u) => u.role !== 'owner').length;
     const apiHeaders = await getAdminApiHeaders();
     if (apiHeaders) {
       try {
@@ -8764,7 +9344,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (authToken && !authToken.startsWith('offline-')) {
             return {
               ok: false,
-              error: data.error || 'Failed to purge non-Owner/Manager staff.',
+              error: data.error || 'Failed to purge non-Owner staff.',
               removedCount: 0,
             };
           }
@@ -8778,22 +9358,29 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
-    const keptEmployees = db.employees.filter((emp) => {
+    const keptEmployees = dbRef.current.employees.filter((emp) => {
       const title = String(emp.roleTitle || '').trim().toLowerCase();
-      return emp.id === 'emp-samuel' || title === 'owner' || title === 'hotel manager' || title === 'manager';
+      return emp.id !== 'emp-samuel' && title === 'owner';
     });
     const keptEmpIds = new Set(keptEmployees.map((e) => e.id));
-    const keptLoans = db.loans.filter(
+    const purgedUserIds = dbRef.current.users
+      .filter((u) => u.role !== 'owner')
+      .map((u) => u.id);
+    const purgedEmployeeIds = dbRef.current.employees
+      .filter((emp) => !keptEmpIds.has(emp.id))
+      .map((emp) => emp.id);
+
+    const keptLoans = dbRef.current.loans.filter(
       (l) => l.id !== 'loan-seed-1' && keptEmpIds.has(l.employeeId)
     );
-    const keptPayrollRuns = db.payrollRuns.filter(
+    const keptPayrollRuns = dbRef.current.payrollRuns.filter(
       (pr) =>
         pr.id !== 'pay-seed-1' &&
         !pr.lines.some((line) => line.employeeId && !keptEmpIds.has(line.employeeId))
     );
 
     const resetRolePerms = loadRolePermissionsCache().map((rp) => {
-      if (rp.role === 'owner' || rp.role === 'manager') return rp;
+      if (rp.role === 'owner') return rp;
       return {
         ...rp,
         passwordCustomized: false,
@@ -8808,35 +9395,48 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const log = createAuditLog(
       'System',
       'DELETE',
-      `Purged ${removedCount} non-Owner/Manager staff accounts to start clean staff onboarding`
+      `Purged ${removedCount} non-Owner staff accounts to start clean staff onboarding`
     );
 
+    if (firebaseUser && workspaceOwnerUid) {
+      try {
+        await purgeNonOwnerStaffFromFirestore(workspaceOwnerUid);
+        await updateDoc(doc(firestoreDb, 'hotel_meta', getMetaDocId()), {
+          staffPurgedV3: true,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+        await commitFirestoreStrict(
+          [(b) => b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid))],
+          `audit_logs/${log.id}`
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to purge staff from Firestore.',
+          removedCount: 0,
+        };
+      }
+    }
+
     replaceAllPendingRef.current = true;
-    setDb((prev) => ({
-      ...prev,
+    const nextState: HotelDatabase = {
+      ...dbRef.current,
       staffPurgedV3: true,
-      users: prev.users.filter((u) => u.role === 'owner' || u.role === 'manager'),
+      users: dbRef.current.users.filter((u) => u.role === 'owner'),
       employees: keptEmployees,
+      deletedUserIds: Array.from(
+        new Set([...(dbRef.current.deletedUserIds ?? []), ...purgedUserIds, 'usr-manager'])
+      ),
+      deletedEmployeeIds: Array.from(
+        new Set([...(dbRef.current.deletedEmployeeIds ?? []), ...purgedEmployeeIds, 'emp-samuel'])
+      ),
       loans: keptLoans,
       payrollRuns: keptPayrollRuns,
       rolePermissions: sanitizedRPs,
-      auditLogs: [log, ...prev.auditLogs],
-    }));
-
-    if (firebaseUser && workspaceOwnerUid) {
-      await purgeNonOwnerStaffFromFirestore(workspaceOwnerUid);
-      runAsyncFirestore(
-        updateDoc(doc(firestoreDb, 'hotel_meta', getMetaDocId()), {
-          staffPurgedV3: true,
-          updatedAt: serverTimestamp(),
-        }).then(() =>
-          fsWriteBundle(
-            [(b) => b.set(doc(firestoreDb, 'audit_logs', log.id), toAuditPayload(log, workspaceOwnerUid))],
-            `audit_logs/${log.id}`
-          )
-        )
-      );
-    }
+      auditLogs: [log, ...dbRef.current.auditLogs],
+    };
+    setDb(nextState);
+    await flushOpsStateToServer(nextState, true);
 
     return { ok: true, removedCount };
   };
@@ -8994,11 +9594,21 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ? true
       : Boolean(existingCfg?.passwordCustomized);
 
+    const primaryExistingUser = db.users.find((u) => u.role === role);
+    const targetUsername = resetToDefault
+      ? DEFAULT_ROLE_USERNAMES[role]
+      : serverReturnedUsername ??
+        cleanRoleUsername ??
+        primaryExistingUser?.username ??
+        existingCfg?.roleUsername ??
+        DEFAULT_ROLE_USERNAMES[role];
+
     const updatedCfg: RolePermissionConfig = {
       id: role,
       role,
       label: existingCfg?.label ?? ROLE_DISPLAY_META[role].label,
       amharicLabel: existingCfg?.amharicLabel ?? ROLE_DISPLAY_META[role].amharicLabel,
+      roleUsername: targetUsername,
       active: resetToDefault ? true : active,
       modules: modules.length > 0 ? [...modules] : existingCfg?.modules ?? ROLE_DISPLAY_META[role].defaultModules,
       capabilities: { ...capabilities },
@@ -9011,17 +9621,9 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const nextCachedList = mergeRolePermissionLists(existingList, [updatedCfg]);
     saveRolePermissionsCache(nextCachedList);
 
-    const primaryExistingUser = db.users.find((u) => u.role === role);
-    const targetUsername = resetToDefault
-      ? DEFAULT_ROLE_USERNAMES[role]
-      : serverReturnedUsername ??
-        cleanRoleUsername ??
-        primaryExistingUser?.username ??
-        DEFAULT_ROLE_USERNAMES[role];
-
     let updatedRoleUser: SystemUser | null = null;
     let nextUsersList: SystemUser[] = db.users;
-    const allowRoleBootstrapUser = role === 'owner' || role === 'manager';
+    const allowRoleBootstrapUser = ACTIVE_UI_ROLES.includes(role);
     if (resetToDefault || cleanRoleUsername || trimmedPwd || (!primaryExistingUser && allowRoleBootstrapUser)) {
       if (primaryExistingUser) {
         let updatedFirst = false;
@@ -9234,6 +9836,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       if (scope === 'movements_requisitions') {
         const today = getTodayISO();
+        const nowIso = new Date().toISOString();
         return {
           ...prev,
           movements: [],
@@ -9250,6 +9853,10 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             wacCost: 0,
             layers: [],
             lastUpdated: today,
+            storeUpdatedAt: nowIso,
+            kitchenUpdatedAt: nowIso,
+            barUpdatedAt: nowIso,
+            jebenaUpdatedAt: nowIso,
           })),
         };
       }

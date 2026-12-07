@@ -30,7 +30,10 @@
       "canUpdateKdsBar": true,
       "canVoidOrDiscountWithoutApproval": true
     },
-    "passwordCustomized": false
+    "passwordCustomized": true,
+    "passwordHash": "scrypt:b89fcf67569139caa8853cac6de37460:0df7d90fafa64f5e4b9c9e572ad9647d76691117478c00b41faf7ba3d3c96bfc0256e6b7f3b608ccb6fcb0091eb79860a74a2bd2b1f5e2462f33f0dfdd6cc4e1",
+    "updatedAt": "2026-12-07T08:35:12.438Z",
+    "updatedBy": "Kidist Zenebe"
   },
   {
     "id": "manager",
@@ -96,7 +99,10 @@
       "canUpdateKdsBar": false,
       "canVoidOrDiscountWithoutApproval": false
     },
-    "passwordCustomized": false
+    "passwordCustomized": true,
+    "passwordHash": "scrypt:5d9c6afda7cf228be8987671788e4403:5d3ee68e4f3f53396222104ecd87d08c16dcbe2f169b7c88c13f1c2fd9a61472216d011aca45864de486aa6dd41e645c644afb858ab3835b8983a28657a64bcf",
+    "updatedAt": "2026-12-07T09:00:40.522Z",
+    "updatedBy": "solon belete"
   },
   {
     "id": "storekeeper",
@@ -233,8 +239,8 @@
   {
     "id": "audit",
     "role": "audit",
-    "label": "Administration / Audit",
-    "amharicLabel": "አድሚኒስትሬሽን / ኦዲት",
+    "label": "Owner / Management (Legacy Audit)",
+    "amharicLabel": "ባለቤት / አስተዳደር",
     "active": false,
     "modules": [
       "owner_manager"
@@ -266,8 +272,8 @@
   {
     "id": "itadmin",
     "role": "itadmin",
-    "label": "System Admin",
-    "amharicLabel": "ሲስተም አድሚን",
+    "label": "Owner / Management (Legacy Admin)",
+    "amharicLabel": "ባለቤት / አስተዳደር",
     "active": false,
     "modules": [
       "owner_manager"

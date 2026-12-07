@@ -12,8 +12,9 @@ import {
   ShieldCheck,
   User as UserIcon,
 } from 'lucide-react';
-import { Language, SystemUser, UserRole } from '../../types/hotel';
+import { Language, RolePermissionConfig, SystemUser, UserRole } from '../../types/hotel';
 import {
+  ACTIVE_UI_ROLES,
   DEFAULT_ROLE_USERNAMES,
   ROLE_DISPLAY_META,
   UNIFIED_DEFAULT_PASSWORD,
@@ -58,16 +59,33 @@ const BRAND_LOGO_URL =
 
 function buildFallbackLoginOptions(): LoginOptionDto[] {
   const cachedOptions: LoginOptionDto[] = [];
+  const rolePermMap = new Map<UserRole, RolePermissionConfig>();
   try {
+    const rpRaw = localStorage.getItem('srh_role_permissions_v1');
+    if (rpRaw) {
+      const rpParsed = JSON.parse(rpRaw) as RolePermissionConfig[];
+      if (Array.isArray(rpParsed)) {
+        for (const rp of rpParsed) {
+          if (rp?.role) rolePermMap.set(rp.role, rp);
+        }
+      }
+    }
     const raw = localStorage.getItem('srh_ops_cache_v6');
     if (raw) {
-      const parsed = JSON.parse(raw) as { users?: SystemUser[]; staffPurgedV3?: boolean };
+      const parsed = JSON.parse(raw) as {
+        users?: SystemUser[];
+        deletedUserIds?: string[];
+        staffPurgedV3?: boolean;
+      };
+      const deletedSet = new Set(Array.isArray(parsed.deletedUserIds) ? parsed.deletedUserIds : []);
       if (Array.isArray(parsed.users)) {
         for (const u of parsed.users) {
-          if (!u.active) continue;
+          if (!u.active || deletedSet.has(u.id)) continue;
           if (u.role === 'audit' || u.role === 'itadmin') continue;
-          if (!parsed.staffPurgedV3 && u.role !== 'owner' && u.role !== 'manager') continue;
-          const uname = (u.username || DEFAULT_ROLE_USERNAMES[u.role] || u.id).trim();
+          if (!parsed.staffPurgedV3 && u.role !== 'owner') continue;
+          const rp = rolePermMap.get(u.role);
+          if (rp && rp.active === false) continue;
+          const uname = (u.username || rp?.roleUsername || DEFAULT_ROLE_USERNAMES[u.role] || u.id).trim();
           const meta = ROLE_DISPLAY_META[u.role];
           if (!uname || !meta) continue;
           cachedOptions.push({
@@ -76,8 +94,8 @@ function buildFallbackLoginOptions(): LoginOptionDto[] {
             name: u.name || meta.label,
             amharicName: u.amharicName || meta.amharicLabel,
             role: u.role,
-            roleLabel: meta.label,
-            roleAmharicLabel: meta.amharicLabel,
+            roleLabel: rp?.label || meta.label,
+            roleAmharicLabel: rp?.amharicLabel || meta.amharicLabel,
           });
         }
       }
@@ -87,20 +105,22 @@ function buildFallbackLoginOptions(): LoginOptionDto[] {
   }
 
   const seenUsernames = new Set(cachedOptions.map((o) => o.username.toLowerCase()));
-  for (const role of ['owner', 'manager'] as UserRole[]) {
-    const uname = DEFAULT_ROLE_USERNAMES[role];
+  for (const role of ACTIVE_UI_ROLES) {
+    const rp = rolePermMap.get(role);
+    if (rp && rp.active === false) continue;
+    const uname = (rp?.roleUsername || DEFAULT_ROLE_USERNAMES[role]).trim();
     const hasRoleOrName =
       cachedOptions.some((o) => o.role === role) || seenUsernames.has(uname.toLowerCase());
     if (!hasRoleOrName) {
       const meta = ROLE_DISPLAY_META[role];
       cachedOptions.push({
-        id: `role-${role}`,
+        id: `usr-${role}`,
         username: uname,
-        name: meta.label,
-        amharicName: meta.amharicLabel,
+        name: rp?.label || meta.label,
+        amharicName: rp?.amharicLabel || meta.amharicLabel,
         role,
-        roleLabel: meta.label,
-        roleAmharicLabel: meta.amharicLabel,
+        roleLabel: rp?.label || meta.label,
+        roleAmharicLabel: rp?.amharicLabel || meta.amharicLabel,
       });
     }
   }

@@ -286,7 +286,9 @@ export const OwnerManagerModule: React.FC = () => {
 
   // Role Rights & Passwords Matrix State
   const getCurrentRoleUsername = (role: UserRole): string =>
-    db.users.find((u) => u.role === role)?.username?.trim() || DEFAULT_ROLE_USERNAMES[role];
+    db.users.find((u) => u.role === role)?.username?.trim() ||
+    db.rolePermissions?.find((r) => r.role === role)?.roleUsername?.trim() ||
+    DEFAULT_ROLE_USERNAMES[role];
 
   const [quickUsernames, setQuickUsernames] = useState<Partial<Record<UserRole, string>>>({});
   const [quickPasswords, setQuickPasswords] = useState<Partial<Record<UserRole, string>>>({});
@@ -351,6 +353,7 @@ export const OwnerManagerModule: React.FC = () => {
     const existing = db.rolePermissions?.find((r) => r.role === matrixRole);
     const syncedUsername =
       db.users.find((u) => u.role === matrixRole)?.username?.trim() ||
+      existing?.roleUsername?.trim() ||
       DEFAULT_ROLE_USERNAMES[matrixRole];
     setMatrixRoleUsername(syncedUsername);
     if (existing) {
@@ -4173,13 +4176,7 @@ export const OwnerManagerModule: React.FC = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {ACTIVE_UI_ROLES
-                            .filter(
-                              (r) =>
-                                (activeUser.role === 'owner' || r !== 'owner') &&
-                                (r === 'owner' ||
-                                  r === 'manager' ||
-                                  db.users.some((u) => u.role === r))
-                            )
+                            .filter((r) => activeUser.role === 'owner' || r !== 'owner')
                             .map((r) => {
                               const rp = db.rolePermissions?.find((item) => item.role === r);
                               const liveUsername = getCurrentRoleUsername(r);
@@ -5193,13 +5190,16 @@ export const OwnerManagerModule: React.FC = () => {
                           : '3. Active Staff & Payroll Directory'}
                       </span>
                       {(activeUser.role === 'owner' || activeUser.role === 'manager') &&
-                        db.users.some((u) => u.role !== 'owner' && u.role !== 'manager') &&
+                        (db.users.some((u) => u.role !== 'owner') ||
+                          db.employees.some(
+                            (e) => String(e.roleTitle || '').trim().toLowerCase() !== 'owner'
+                          )) &&
                         (confirmPurgeStaff ? (
                           <div className="inline-flex items-center gap-2 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg">
                             <span className="text-[11px] font-semibold text-rose-800">
                               {language === 'am'
-                                ? 'ከባለቤት/ሥራ አስኪያጅ ውጪ ሁሉም ይጥፉ?'
-                                : 'Remove all non-Owner/Manager staff?'}
+                                ? 'ከባለቤት ውጪ ሁሉም ይጥፉ?'
+                                : 'Remove all non-Owner staff?'}
                             </span>
                             <button
                               type="button"
@@ -5215,8 +5215,8 @@ export const OwnerManagerModule: React.FC = () => {
                                           ok: true,
                                           text:
                                             language === 'am'
-                                              ? `ከባለቤት/ሥራ አስኪያጅ ውጪ ${res.removedCount} መለያዎች ተሰርዘዋል። አሁን ከባዶ መመዝገብ ይችላሉ።`
-                                              : `Purged ${res.removedCount} non-Owner/Manager staff accounts. Ready to onboard from scratch.`,
+                                              ? `ከባለቤት ውጪ ${res.removedCount} መለያዎች ተሰርዘዋል። አሁን ከባዶ መመዝገብ ይችላሉ።`
+                                              : `Purged ${res.removedCount} non-Owner staff accounts. Ready to onboard from scratch.`,
                                         }
                                       : { ok: false, text: res.error ?? 'Failed to purge staff.' }
                                   );
@@ -5244,7 +5244,7 @@ export const OwnerManagerModule: React.FC = () => {
                             <span>
                               {language === 'am'
                                 ? 'ከባለቤት ውጪ ሁሉንም አጽዳ'
-                                : 'Purge All Non-Owner/Manager Staff'}
+                                : 'Purge All Non-Owner Staff'}
                             </span>
                           </button>
                         ))}
@@ -5268,8 +5268,7 @@ export const OwnerManagerModule: React.FC = () => {
                               activeUser.role !== 'owner' && u.role === 'owner';
                             const linkedEmp = db.employees.find(
                               (e) =>
-                                e.name.trim().toLowerCase() === u.name.trim().toLowerCase() ||
-                                (u.role === 'manager' && e.id === 'emp-samuel')
+                                e.name.trim().toLowerCase() === u.name.trim().toLowerCase()
                             );
                             return (
                               <tr key={u.id} className="hover:bg-amber-50/30">
@@ -5374,20 +5373,30 @@ export const OwnerManagerModule: React.FC = () => {
                                             onClick={() =>
                                               void runAsyncLocked(`del-user-${u.id}`, async () => {
                                                 const res = await deleteSystemUser(u.id);
-                                                if (res.ok && linkedEmp) {
-                                                  deleteEmployee(linkedEmp.id);
+                                                if (!res.ok) {
+                                                  setConfirmDeleteUserId(null);
+                                                  setStaffModalFeedback({
+                                                    ok: false,
+                                                    text: res.error ?? 'Failed to remove.',
+                                                  });
+                                                  return;
+                                                }
+                                                let empDelErr: string | undefined;
+                                                if (linkedEmp) {
+                                                  const empRes = await deleteEmployee(linkedEmp.id);
+                                                  if (!empRes.ok) empDelErr = empRes.error;
                                                 }
                                                 setConfirmDeleteUserId(null);
                                                 setStaffModalFeedback(
-                                                  res.ok
-                                                    ? {
+                                                  empDelErr
+                                                    ? { ok: false, text: empDelErr }
+                                                    : {
                                                         ok: true,
                                                         text:
                                                           language === 'am'
                                                             ? 'የሰራተኛ መለያ ተሰርዟል።'
                                                             : 'Staff account removed.',
                                                       }
-                                                    : { ok: false, text: res.error ?? 'Failed to remove.' }
                                                 );
                                               })
                                             }
@@ -5427,8 +5436,7 @@ export const OwnerManagerModule: React.FC = () => {
                     (emp) =>
                       !db.users.some(
                         (u) =>
-                          u.name.trim().toLowerCase() === emp.name.trim().toLowerCase() ||
-                          (u.role === 'manager' && emp.id === 'emp-samuel')
+                          u.name.trim().toLowerCase() === emp.name.trim().toLowerCase()
                       )
                   ) && (
                     <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white">
@@ -5454,22 +5462,25 @@ export const OwnerManagerModule: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                const res = deleteEmployee(confirmDeleteEmp.id);
-                                setConfirmDeleteEmp(null);
-                                setStaffModalFeedback(
-                                  res.ok
-                                    ? {
-                                        ok: true,
-                                        text:
-                                          language === 'am'
-                                            ? 'ሰራተኛ ተሰርዟል።'
-                                            : 'Employee deleted.',
-                                      }
-                                    : { ok: false, text: res.error ?? 'Failed' }
-                                );
-                              }}
-                              className="px-3 py-1 bg-rose-600 text-white font-bold rounded-lg cursor-pointer"
+                              disabled={busyKey !== null}
+                              onClick={() =>
+                                void runAsyncLocked(`del-emp-${confirmDeleteEmp.id}`, async () => {
+                                  const res = await deleteEmployee(confirmDeleteEmp.id);
+                                  setConfirmDeleteEmp(null);
+                                  setStaffModalFeedback(
+                                    res.ok
+                                      ? {
+                                          ok: true,
+                                          text:
+                                            language === 'am'
+                                              ? 'ሰራተኛ ተሰርዟል።'
+                                              : 'Employee deleted.',
+                                        }
+                                      : { ok: false, text: res.error ?? 'Failed' }
+                                  );
+                                })
+                              }
+                              className="px-3 py-1 bg-rose-600 disabled:opacity-50 text-white font-bold rounded-lg cursor-pointer"
                             >
                               {t.common.delete}
                             </button>
@@ -5483,8 +5494,7 @@ export const OwnerManagerModule: React.FC = () => {
                               (emp) =>
                                 !db.users.some(
                                   (u) =>
-                                    u.name.trim().toLowerCase() === emp.name.trim().toLowerCase() ||
-                                    (u.role === 'manager' && emp.id === 'emp-samuel')
+                                    u.name.trim().toLowerCase() === emp.name.trim().toLowerCase()
                                 )
                             )
                             .map((emp) => (
@@ -5503,7 +5513,10 @@ export const OwnerManagerModule: React.FC = () => {
                                   <select
                                     value={emp.status}
                                     onChange={(e) =>
-                                      updateEmployeeStatus(emp.id, e.target.value as Employee['status'])
+                                      void updateEmployeeStatus(
+                                        emp.id,
+                                        e.target.value as Employee['status']
+                                      )
                                     }
                                     className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
                                   >

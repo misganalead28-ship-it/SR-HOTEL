@@ -89,6 +89,7 @@ interface StoredRolePermission {
   capabilities: Record<string, boolean>;
   passwordHash?: string;
   passwordCustomized?: boolean;
+  roleUsername?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -142,7 +143,7 @@ const ACTIVE_LOGIN_ROLES: ServerRole[] = [
   'waiter',
 ];
 
-const BOOTSTRAP_LOGIN_ROLES: ServerRole[] = ['owner', 'manager'];
+const BOOTSTRAP_LOGIN_ROLES: ServerRole[] = ACTIVE_LOGIN_ROLES;
 
 const SERVER_DEFAULT_ROLE_PASSWORDS: Record<ServerRole, string> = {
   owner: '1234',
@@ -203,8 +204,8 @@ const DEFAULT_ROLE_META: Record<
     label: 'Manager',
     amharicLabel: 'ሥራ አስኪያጅ',
     defaultUsername: 'manager',
-    defaultName: 'Ato Samuel Tadesse',
-    defaultAmharicName: 'አቶ ሳሙኤል ታደሰ',
+    defaultName: 'Manager',
+    defaultAmharicName: 'ሥራ አስኪያጅ',
     modules: ['owner_manager'],
     capabilities: {
       canManageUsers: true,
@@ -233,8 +234,8 @@ const DEFAULT_ROLE_META: Record<
     label: 'Cashier',
     amharicLabel: 'ገንዘብ ተቀባይ',
     defaultUsername: 'cashier',
-    defaultName: 'Selamawit Girma',
-    defaultAmharicName: 'ሰላማዊት ግርማ (ገንዘብ ተቀባይ)',
+    defaultName: 'Cashier',
+    defaultAmharicName: 'ገንዘብ ተቀባይ',
     modules: ['cashier'],
     capabilities: {
       canManageUsers: false,
@@ -263,8 +264,8 @@ const DEFAULT_ROLE_META: Record<
     label: 'Storekeeper',
     amharicLabel: 'ስቶር ኪፐር',
     defaultUsername: 'storekeeper',
-    defaultName: 'Ato Dawit Lemma',
-    defaultAmharicName: 'አቶ ዳዊት ለማ (ስቶር ኪፐር)',
+    defaultName: 'Storekeeper',
+    defaultAmharicName: 'ስቶር ኪፐር',
     modules: ['store'],
     capabilities: {
       canManageUsers: false,
@@ -293,8 +294,8 @@ const DEFAULT_ROLE_META: Record<
     label: 'Barman',
     amharicLabel: 'ባር ማን',
     defaultUsername: 'barman',
-    defaultName: 'Bereket Shiferaw',
-    defaultAmharicName: 'በረከት ሽፈራው (ባር ማን)',
+    defaultName: 'Barman',
+    defaultAmharicName: 'ባር ማን',
     modules: ['bar'],
     capabilities: {
       canManageUsers: false,
@@ -323,8 +324,8 @@ const DEFAULT_ROLE_META: Record<
     label: 'Kitchen & Jebena',
     amharicLabel: 'ወጥ ቤት እና ጀበና ቡና',
     defaultUsername: 'kitchen',
-    defaultName: 'Chef Tigist Hailu',
-    defaultAmharicName: 'ሼፍ ትግስት ኃይሉ (ወጥ ቤት)',
+    defaultName: 'Kitchen & Jebena',
+    defaultAmharicName: 'ወጥ ቤት እና ጀበና ቡና',
     modules: ['kitchen'],
     capabilities: {
       canManageUsers: false,
@@ -353,8 +354,8 @@ const DEFAULT_ROLE_META: Record<
     label: 'Finance',
     amharicLabel: 'ፋይናንስ',
     defaultUsername: 'finance',
-    defaultName: 'W/ro Tigist Alemu',
-    defaultAmharicName: 'ወ/ሮ ትግስት አለሙ (ፋይናንስ)',
+    defaultName: 'Finance',
+    defaultAmharicName: 'ፋይናንስ',
     modules: ['finance'],
     capabilities: {
       canManageUsers: false,
@@ -443,8 +444,8 @@ const DEFAULT_ROLE_META: Record<
     label: 'Waiter',
     amharicLabel: 'አስተናጋጅ',
     defaultUsername: 'waiter',
-    defaultName: 'Abebe Kebede',
-    defaultAmharicName: 'አበበ ከበደ (አስተናጋጅ)',
+    defaultName: 'Waiter',
+    defaultAmharicName: 'አስተናጋጅ',
     modules: ['bar', 'kitchen'],
     capabilities: {
       canManageUsers: false,
@@ -569,6 +570,7 @@ function loadRolePermissionsStore(): StoredRolePermission[] {
         },
         passwordHash: saved.passwordHash,
         passwordCustomized: Boolean(saved.passwordCustomized),
+        ...(saved.roleUsername ? { roleUsername: saved.roleUsername } : {}),
         updatedAt: saved.updatedAt,
         updatedBy: saved.updatedBy,
       };
@@ -593,6 +595,7 @@ function sanitizeRolePermissionDto(rp: StoredRolePermission) {
     modules: rp.modules,
     capabilities: rp.capabilities,
     passwordCustomized: Boolean(rp.passwordCustomized),
+    ...(rp.roleUsername ? { roleUsername: rp.roleUsername } : {}),
     updatedAt: rp.updatedAt,
     updatedBy: rp.updatedBy,
   };
@@ -1186,16 +1189,16 @@ async function createApp() {
       };
     });
 
-    for (const r of BOOTSTRAP_LOGIN_ROLES) {
+    for (const r of ACTIVE_LOGIN_ROLES) {
       if (rolesWithUsers.has(r)) continue;
       const rp = rolePermMap.get(r);
       if (rp && rp.active === false) continue;
       const meta = DEFAULT_ROLE_META[r];
       options.push({
         id: `usr-${r}`,
-        username: meta.defaultUsername,
-        name: meta.defaultName,
-        amharicName: meta.defaultAmharicName,
+        username: rp?.roleUsername || meta.defaultUsername,
+        name: rp?.label || meta.label,
+        amharicName: rp?.amharicLabel || meta.amharicLabel,
         role: r,
         roleLabel: rp?.label || meta.label,
         roleAmharicLabel: rp?.amharicLabel || meta.amharicLabel,
@@ -1256,24 +1259,6 @@ async function createApp() {
 
     const users: StoredAuthUser[] = [adminUser];
 
-    if (createStarterStaff) {
-      const starterDefault = staffPassword.trim() || '1234';
-      users.push({
-        id: 'usr-manager',
-        username: 'manager',
-        name: 'Ato Samuel Tadesse',
-        amharicName: 'አቶ ሳሙኤል ታደሰ',
-        email: 'samuel.manager@sidamarediethotel.et',
-        phone: '+251 916 540 211',
-        role: 'manager',
-        active: true,
-        mustChangePassword: starterDefault === '1234',
-        passwordHash: hashPassword(starterDefault),
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
     saveAuthStore({ adminClaimed: true, users });
 
     const token = signSessionToken({
@@ -1317,16 +1302,18 @@ async function createApp() {
 
     const buildSyntheticUser = (role: ServerRole, passToHash: string): StoredAuthUser => {
       const meta = DEFAULT_ROLE_META[role];
+      const rp = rolePermMap.get(role);
+      const roleUsername = rp?.roleUsername || meta.defaultUsername;
       const now = new Date().toISOString();
       return {
-        id: `usr-${role === 'storekeeper' ? 'store' : role}`,
-        username: meta.defaultUsername,
-        name: meta.defaultName,
-        amharicName: meta.defaultAmharicName,
+        id: `usr-${role}`,
+        username: roleUsername,
+        name: rp?.label || meta.label,
+        amharicName: rp?.amharicLabel || meta.amharicLabel,
         email:
           role === 'owner'
             ? 'misganalead28@gmail.com'
-            : `${meta.defaultUsername}@sidamarediethotel.et`,
+            : `${roleUsername}@sidamarediethotel.et`,
         phone: '+251 916 821 004',
         role,
         active: true,
@@ -1395,7 +1382,7 @@ async function createApp() {
             matchedUser = existingForRole;
             break;
           }
-          if (rp.role === 'owner' || rp.role === 'manager') {
+          if (ACTIVE_LOGIN_ROLES.includes(rp.role)) {
             matchedUser = buildSyntheticUser(rp.role, password);
             break;
           }
@@ -1474,14 +1461,28 @@ async function createApp() {
         } else if (allMatches.length > 0) {
           sawDisabledMatch = true;
         } else {
+          const aliasToRole: Record<string, ServerRole> = {
+            owner: 'owner',
+            manager: 'manager',
+            cashier: 'cashier',
+            storekeeper: 'storekeeper',
+            store: 'storekeeper',
+            barman: 'barman',
+            bar: 'barman',
+            kitchen: 'kitchen',
+            jebena: 'kitchen',
+            jebenabuna: 'kitchen',
+            finance: 'finance',
+            waiter: 'waiter',
+          };
+          const customRoleMatch = rolePerms.find(
+            (rp) => rp.roleUsername && normalizeUsername(rp.roleUsername) === username
+          );
           const mappedRole: ServerRole | undefined =
-            username === 'owner'
-              ? 'owner'
-              : username === 'manager'
-              ? 'manager'
-              : undefined;
+            customRoleMatch?.role ?? aliasToRole[username];
           if (mappedRole) {
             const rp = rolePermMap.get(mappedRole);
+            const activeUsersForRole = store.users.filter((u) => u.role === mappedRole && u.active);
             const hasUsersForRole = store.users.some((u) => u.role === mappedRole);
             const matchesCustomRole =
               Boolean(rp?.passwordHash) && verifyPassword(password, rp!.passwordHash!);
@@ -1494,9 +1495,8 @@ async function createApp() {
                 sawDisabledMatch = true;
               } else {
                 const existing =
-                  store.users.find((u) => u.role === mappedRole && u.active) ??
-                  store.users.find((u) => u.role === mappedRole);
-                if (existing && !existing.active) {
+                  activeUsersForRole[0] ?? store.users.find((u) => u.role === mappedRole);
+                if (existing && !existing.active && activeUsersForRole.length === 0) {
                   sawDisabledMatch = true;
                 } else {
                   matchedUser = existing ?? buildSyntheticUser(mappedRole, password);
@@ -1826,12 +1826,12 @@ async function createApp() {
         }
         return u;
       });
-      if (!updatedPrimary && (targetRole === 'owner' || targetRole === 'manager')) {
+      if (!updatedPrimary && ACTIVE_LOGIN_ROLES.includes(targetRole)) {
         store.users.push({
           id: `usr-${targetRole}`,
           username: defaultUsername,
-          name: meta.defaultName,
-          amharicName: meta.defaultAmharicName,
+          name: meta.label,
+          amharicName: meta.amharicLabel,
           email:
             targetRole === 'owner'
               ? 'misganalead28@gmail.com'
@@ -1868,7 +1868,9 @@ async function createApp() {
       }
 
       if (rawNewPass.length > 0 || hasRoleUsername) {
-        const targetUsername = hasRoleUsername ? requestedRoleUsername : meta.defaultUsername;
+        const targetUsername = hasRoleUsername
+          ? requestedRoleUsername
+          : current.roleUsername || meta.defaultUsername;
         let updatedPrimary = false;
         store.users = store.users.map((u) => {
           if (u.role === targetRole) {
@@ -1885,13 +1887,13 @@ async function createApp() {
           }
           return u;
         });
-        if (!updatedPrimary && (targetRole === 'owner' || targetRole === 'manager')) {
+        if (!updatedPrimary && ACTIVE_LOGIN_ROLES.includes(targetRole)) {
           const passToSet = rawNewPass || SERVER_DEFAULT_ROLE_PASSWORDS[targetRole];
           store.users.push({
             id: `usr-${targetRole}`,
             username: targetUsername,
-            name: meta.defaultName,
-            amharicName: meta.defaultAmharicName,
+            name: meta.label,
+            amharicName: meta.amharicLabel,
             email:
               targetRole === 'owner'
                 ? 'misganalead28@gmail.com'
@@ -1916,6 +1918,11 @@ async function createApp() {
       modules: nextModules,
       capabilities: nextCaps,
       passwordCustomized: nextCustomized,
+      roleUsername: resetToDefault
+        ? meta.defaultUsername
+        : hasRoleUsername
+        ? requestedRoleUsername
+        : current.roleUsername ?? meta.defaultUsername,
       updatedAt: now,
       updatedBy: req.authSession.name,
     };
@@ -1932,7 +1939,7 @@ async function createApp() {
     res.json({
       rolePermission: sanitizeRolePermissionDto(updatedRole),
       rolePermissions: rolePerms.map(sanitizeRolePermissionDto),
-      roleUsername: primaryRoleUser?.username ?? meta.defaultUsername,
+      roleUsername: primaryRoleUser?.username ?? updatedRole.roleUsername ?? meta.defaultUsername,
       users: store.users.map((u) => sanitizePublicUser(u)),
     });
   });
@@ -2171,7 +2178,110 @@ async function createApp() {
     }
     store.users.splice(idx, 1);
     saveAuthStore(store);
+
+    const opsState = loadOpsState();
+    if (opsState) {
+      const prevDelUsers = Array.isArray(opsState.deletedUserIds)
+        ? (opsState.deletedUserIds as string[])
+        : [];
+      const nextDelUsers = Array.from(new Set([...prevDelUsers, targetId])).slice(-500);
+      const nextUsers = Array.isArray(opsState.users)
+        ? (opsState.users as Array<Record<string, unknown>>).filter(
+            (u) => String(u?.id ?? '') !== targetId
+          )
+        : [];
+      saveOpsState({
+        ...opsState,
+        deletedUserIds: nextDelUsers,
+        users: nextUsers,
+      });
+    }
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/sync-directory', requireAuth, (req: AuthedRequest, res) => {
+    if (!req.authSession || !isSystemAdmin(req.authSession.role)) {
+      res.status(403).json({ error: 'Only Owner or Manager can sync staff directory.' });
+      return;
+    }
+    const incomingUsers = Array.isArray(req.body?.users)
+      ? (req.body.users as Array<Record<string, unknown>>)
+      : null;
+    if (!incomingUsers) {
+      res.status(400).json({ error: 'Invalid users array.' });
+      return;
+    }
+
+    const store = loadAuthStore();
+    const opsState = loadOpsState();
+    const deletedSet = new Set<string>(
+      Array.isArray(opsState?.deletedUserIds) ? (opsState.deletedUserIds as string[]) : []
+    );
+    const existingById = new Map(store.users.map((u) => [u.id, u]));
+    const existingByUsername = new Map(store.users.map((u) => [u.username, u]));
+    const now = new Date().toISOString();
+
+    const nextUsers: StoredAuthUser[] = [];
+    const seenIds = new Set<string>();
+
+    // Always preserve primary owner account
+    const ownerUser = store.users.find((u) => u.role === 'owner');
+
+    for (const raw of incomingUsers) {
+      if (!raw || typeof raw !== 'object') continue;
+      const id = String(raw.id ?? '').trim();
+      const role = String(raw.role ?? '') as ServerRole;
+      if (!id || !VALID_ROLES.has(role) || deletedSet.has(id)) continue;
+
+      const cleanName = String(raw.name ?? '').trim();
+      if (!cleanName) continue;
+      const cleanAmharic = String(raw.amharicName ?? cleanName).trim() || cleanName;
+      const cleanUsername =
+        normalizeUsername(raw.username || cleanName.replace(/[^a-z0-9]/gi, '') || id) || id;
+      const cleanEmail =
+        String(raw.email ?? `${cleanUsername}@sidamarediethotel.et`).trim().toLowerCase();
+      const cleanPhone = String(raw.phone ?? '').trim();
+      const active = raw.active !== false;
+      const existing = existingById.get(id) ?? existingByUsername.get(cleanUsername);
+
+      if (seenIds.has(existing?.id ?? id)) continue;
+      const resolvedId = existing?.id ?? id;
+      seenIds.add(resolvedId);
+
+      nextUsers.push({
+        id: resolvedId,
+        username: cleanUsername,
+        name: cleanName,
+        amharicName: cleanAmharic,
+        email: cleanEmail,
+        phone: cleanPhone,
+        role,
+        active,
+        mustChangePassword:
+          existing !== undefined
+            ? Boolean(existing.mustChangePassword)
+            : raw.mustChangePassword !== undefined
+            ? Boolean(raw.mustChangePassword)
+            : true,
+        passwordHash: existing?.passwordHash ?? hashPassword('1234'),
+        ...(raw.pinCode ? { pinCode: String(raw.pinCode).trim() } : existing?.pinCode ? { pinCode: existing.pinCode } : {}),
+        ...(Array.isArray(raw.customModules) ? { customModules: raw.customModules as ServerModule[] } : {}),
+        ...(raw.customPermissions && typeof raw.customPermissions === 'object'
+          ? { customPermissions: raw.customPermissions as Record<string, boolean> }
+          : {}),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+    }
+
+    if (ownerUser && !nextUsers.some((u) => u.role === 'owner')) {
+      nextUsers.unshift(ownerUser);
+    }
+
+    store.users = nextUsers;
+    store.adminClaimed = true;
+    saveAuthStore(store);
+    res.json({ ok: true, users: store.users.map(sanitizeAdminUser) });
   });
 
   app.post('/api/auth/purge-staff', requireAuth, (req: AuthedRequest, res) => {
@@ -2180,20 +2290,21 @@ async function createApp() {
       (req.authSession.role !== 'owner' && req.authSession.role !== 'manager')
     ) {
       res.status(403).json({
-        error: 'Only Owner or Manager can purge non-Owner/Manager staff accounts.',
+        error: 'Only Owner can purge non-Owner staff accounts.',
       });
       return;
     }
 
     const store = loadAuthStore();
     const beforeCount = store.users.length;
-    const keptUsers = store.users.filter((u) => u.role === 'owner' || u.role === 'manager');
+    const removedUserIds = store.users.filter((u) => u.role !== 'owner').map((u) => u.id);
+    const keptUsers = store.users.filter((u) => u.role === 'owner');
     const removedCount = Math.max(0, beforeCount - keptUsers.length);
     store.users = keptUsers;
     saveAuthStore(store);
 
     const rolePerms = loadRolePermissionsStore().map((rp) => {
-      if (rp.role === 'owner' || rp.role === 'manager') return rp;
+      if (rp.role === 'owner') return rp;
       const cleaned = { ...rp, passwordCustomized: false };
       delete cleaned.passwordHash;
       delete cleaned.updatedAt;
@@ -2204,14 +2315,31 @@ async function createApp() {
 
     const opsState = loadOpsState();
     if (opsState) {
-      const keptEmployees = Array.isArray(opsState.employees)
-        ? (opsState.employees as Array<Record<string, unknown>>).filter((emp) => {
-            const id = String(emp?.id ?? '');
-            const title = String(emp?.roleTitle ?? '').trim().toLowerCase();
-            return id === 'emp-samuel' || title === 'owner' || title === 'hotel manager' || title === 'manager';
-          })
+      const existingEmps = Array.isArray(opsState.employees)
+        ? (opsState.employees as Array<Record<string, unknown>>)
         : [];
+      const keptEmployees = existingEmps.filter((emp) => {
+        const id = String(emp?.id ?? '');
+        const title = String(emp?.roleTitle ?? '').trim().toLowerCase();
+        return id !== 'emp-samuel' && title === 'owner';
+      });
       const keptEmpIds = new Set(keptEmployees.map((e) => String(e.id ?? '')));
+      const removedEmpIds = existingEmps
+        .map((e) => String(e?.id ?? ''))
+        .filter((eid) => eid && !keptEmpIds.has(eid));
+      const prevDelUsers = Array.isArray(opsState.deletedUserIds)
+        ? (opsState.deletedUserIds as string[])
+        : [];
+      const prevDelEmps = Array.isArray(opsState.deletedEmployeeIds)
+        ? (opsState.deletedEmployeeIds as string[])
+        : [];
+      const existingOpsUserIds = Array.isArray(opsState.users)
+        ? (opsState.users as Array<Record<string, unknown>>)
+            .filter((u) => String(u?.role ?? '') !== 'owner')
+            .map((u) => String(u?.id ?? ''))
+            .filter(Boolean)
+        : [];
+
       const keptLoans = Array.isArray(opsState.loans)
         ? (opsState.loans as Array<Record<string, unknown>>).filter(
             (l) => String(l?.id ?? '') !== 'loan-seed-1' && keptEmpIds.has(String(l?.employeeId ?? ''))
@@ -2225,7 +2353,14 @@ async function createApp() {
       saveOpsState({
         ...opsState,
         staffPurgedV3: true,
+        users: keptUsers.map((u) => sanitizePublicUser(u)),
         employees: keptEmployees,
+        deletedUserIds: Array.from(
+          new Set([...prevDelUsers, ...removedUserIds, ...existingOpsUserIds, 'usr-manager'])
+        ).slice(-500),
+        deletedEmployeeIds: Array.from(
+          new Set([...prevDelEmps, ...removedEmpIds, 'emp-samuel'])
+        ).slice(-500),
         loans: keptLoans,
         payrollRuns: keptPayrollRuns,
       });
@@ -2280,14 +2415,36 @@ async function createApp() {
     if (colKey === 'financeSubmissions') {
       return rec.status === 'Acknowledged by Owner' ? 2 : 1;
     }
-    if (colKey === 'barSales' || colKey === 'kitchenBonos') {
+    if (colKey === 'barSales') {
+      if (rec.voided === true || rec.cashierStatus === 'Voided') return 4;
+      if (rec.cashierStatus === 'Synced with Cashier') return 3;
+      if (rec.handedOverToCashier === true) return 2;
+      return 1;
+    }
+    if (colKey === 'kitchenBonos') {
       if (rec.voided === true || rec.cashierStatus === 'Voided') return 3;
       if (rec.cashierStatus === 'Synced with Cashier') return 2;
       return 1;
     }
+    if (colKey === 'bills') {
+      if (rec.status === 'Voided') return 4;
+      if (rec.status === 'Paid') return 3;
+      if (rec.status === 'Bill Requested') return 2;
+      return 1;
+    }
+    if (colKey === 'orders') {
+      const items = Array.isArray(rec.items) ? (rec.items as Array<{ status?: string }>) : [];
+      return items.reduce((sum, it) => {
+        if (it?.status === 'Voided') return sum + 4;
+        if (it?.status === 'Ready') return sum + 3;
+        if (it?.status === 'Preparing') return sum + 2;
+        return sum + 1;
+      }, 1);
+    }
     if (colKey === 'bottleReturns') {
       let score = rec.returnStatus === 'Full Return' ? 3 : rec.returnStatus === 'Partial Return' ? 2 : 1;
       if (rec.status === 'Confirmed') score += 0.5;
+      score += Math.min(0.49, (Number(rec.returnedQty ?? 0) || 0) / 100000);
       return score;
     }
     if (colKey === 'bonoHandoverEntries') {
@@ -2318,7 +2475,11 @@ async function createApp() {
       'receivedDate',
       'confirmedDate',
       'acceptedAt',
+      'handedOverAt',
       'syncedAt',
+      'paidAt',
+      'approvedDate',
+      'processedDate',
       'voidedAt',
       'settledDate',
       'handledDate',
@@ -2336,12 +2497,106 @@ async function createApp() {
     return best;
   }
 
+  function mergeInventoryLists(
+    prevArr: Array<Record<string, unknown>>,
+    incArr: Array<Record<string, unknown>>
+  ): Array<Record<string, unknown>> {
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const item of prevArr) {
+      if (item && typeof item.id === 'string' && item.id) {
+        byId.set(item.id, item);
+      }
+    }
+    for (const inc of incArr) {
+      if (!inc || typeof inc.id !== 'string' || !inc.id) continue;
+      const prev = byId.get(inc.id);
+      if (!prev) {
+        byId.set(inc.id, inc);
+        continue;
+      }
+      const prevStoreTs = String(prev.storeUpdatedAt || prev.lastUpdated || '');
+      const incStoreTs = String(inc.storeUpdatedAt || inc.lastUpdated || '');
+      const storeWinner = incStoreTs >= prevStoreTs ? inc : prev;
+
+      const prevBarTs = String(prev.barUpdatedAt || '');
+      const incBarTs = String(inc.barUpdatedAt || '');
+      const barWinner =
+        incBarTs || prevBarTs ? (incBarTs >= prevBarTs ? inc : prev) : inc;
+
+      const prevKitchenTs = String(prev.kitchenUpdatedAt || '');
+      const incKitchenTs = String(inc.kitchenUpdatedAt || '');
+      const kitchenWinner =
+        incKitchenTs || prevKitchenTs ? (incKitchenTs >= prevKitchenTs ? inc : prev) : inc;
+
+      const prevJebenaTs = String(prev.jebenaUpdatedAt || '');
+      const incJebenaTs = String(inc.jebenaUpdatedAt || '');
+      const jebenaWinner =
+        incJebenaTs || prevJebenaTs ? (incJebenaTs >= prevJebenaTs ? inc : prev) : inc;
+
+      const prevLast = String(prev.lastUpdated || '');
+      const incLast = String(inc.lastUpdated || '');
+
+      byId.set(inc.id, {
+        ...storeWinner,
+        barQty: barWinner.barQty,
+        ...(barWinner.barUpdatedAt ? { barUpdatedAt: barWinner.barUpdatedAt } : {}),
+        kitchenQty: kitchenWinner.kitchenQty,
+        ...(kitchenWinner.kitchenUpdatedAt ? { kitchenUpdatedAt: kitchenWinner.kitchenUpdatedAt } : {}),
+        jebenaQty: jebenaWinner.jebenaQty,
+        ...(jebenaWinner.jebenaUpdatedAt ? { jebenaUpdatedAt: jebenaWinner.jebenaUpdatedAt } : {}),
+        lastUpdated: incLast >= prevLast ? incLast : prevLast,
+      });
+    }
+    return Array.from(byId.values());
+  }
+
+  function mergeMenuItemsLists(
+    prevArr: Array<Record<string, unknown>>,
+    incArr: Array<Record<string, unknown>>
+  ): Array<Record<string, unknown>> {
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const item of prevArr) {
+      if (item && typeof item.id === 'string' && item.id) {
+        byId.set(item.id, item);
+      }
+    }
+    for (const inc of incArr) {
+      if (!inc || typeof inc.id !== 'string' || !inc.id) continue;
+      const prev = byId.get(inc.id);
+      if (!prev) {
+        byId.set(inc.id, inc);
+        continue;
+      }
+      const prevTs = String(prev.updatedAt || '');
+      const incTs = String(inc.updatedAt || '');
+      byId.set(inc.id, incTs >= prevTs ? inc : prev);
+    }
+    return Array.from(byId.values());
+  }
+
   function mergeOpsStates(
     prev: Record<string, unknown> | null,
     incoming: Record<string, unknown>
   ): Record<string, unknown> {
     if (!prev) return incoming;
     const merged: Record<string, unknown> = { ...prev, ...incoming };
+    const deletedEmployeeIds = Array.from(
+      new Set<string>([
+        ...(Array.isArray(prev.deletedEmployeeIds) ? (prev.deletedEmployeeIds as string[]) : []),
+        ...(Array.isArray(incoming.deletedEmployeeIds) ? (incoming.deletedEmployeeIds as string[]) : []),
+      ])
+    ).slice(-500);
+    const deletedUserIds = Array.from(
+      new Set<string>([
+        ...(Array.isArray(prev.deletedUserIds) ? (prev.deletedUserIds as string[]) : []),
+        ...(Array.isArray(incoming.deletedUserIds) ? (incoming.deletedUserIds as string[]) : []),
+      ])
+    ).slice(-500);
+    const deletedEmployeeSet = new Set(deletedEmployeeIds);
+    const deletedUserSet = new Set(deletedUserIds);
+    merged.deletedEmployeeIds = deletedEmployeeIds;
+    merged.deletedUserIds = deletedUserIds;
+
     for (const key of OPS_UNION_COLLECTION_KEYS) {
       const prevArr = Array.isArray(prev[key])
         ? (prev[key] as Array<Record<string, unknown>>)
@@ -2352,11 +2607,13 @@ async function createApp() {
       const byId = new Map<string, Record<string, unknown>>();
       for (const item of prevArr) {
         if (item && typeof item.id === 'string' && item.id) {
+          if (key === 'employees' && deletedEmployeeSet.has(item.id)) continue;
           byId.set(item.id, item);
         }
       }
       for (const item of incArr) {
         if (!item || typeof item.id !== 'string' || !item.id) continue;
+        if (key === 'employees' && deletedEmployeeSet.has(item.id)) continue;
         const existing = byId.get(item.id);
         if (!existing) {
           byId.set(item.id, item);
@@ -2375,6 +2632,29 @@ async function createApp() {
         }
       }
       merged[key] = Array.from(byId.values());
+    }
+    if (Array.isArray(merged.users)) {
+      merged.users = (merged.users as Array<Record<string, unknown>>).filter(
+        (u) => !(typeof u?.id === 'string' && deletedUserSet.has(u.id))
+      );
+    }
+    if (Array.isArray(prev.inventory) || Array.isArray(incoming.inventory)) {
+      const prevInv = Array.isArray(prev.inventory)
+        ? (prev.inventory as Array<Record<string, unknown>>)
+        : [];
+      const incInv = Array.isArray(incoming.inventory)
+        ? (incoming.inventory as Array<Record<string, unknown>>)
+        : [];
+      merged.inventory = mergeInventoryLists(prevInv, incInv);
+    }
+    if (Array.isArray(prev.menuItems) || Array.isArray(incoming.menuItems)) {
+      const prevMenu = Array.isArray(prev.menuItems)
+        ? (prev.menuItems as Array<Record<string, unknown>>)
+        : [];
+      const incMenu = Array.isArray(incoming.menuItems)
+        ? (incoming.menuItems as Array<Record<string, unknown>>)
+        : [];
+      merged.menuItems = mergeMenuItemsLists(prevMenu, incMenu);
     }
     return merged;
   }

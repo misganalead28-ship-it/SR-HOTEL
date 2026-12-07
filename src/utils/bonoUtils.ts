@@ -105,13 +105,14 @@ export function computeLinesFaceValue(
 
 export function computeCashierBonoStockByDenom(
   entries: BonoHandoverEntry[],
-  cashierId: string
+  cashierId: string | ((id: string) => boolean)
 ): Map<number, number> {
   const stock = new Map<number, number>();
   if (!cashierId) return stock;
+  const matchCashier = typeof cashierId === 'function' ? cashierId : (id: string) => id === cashierId;
 
   for (const entry of entries) {
-    if (entry.cashierId !== cashierId) continue;
+    if (!matchCashier(entry.cashierId)) continue;
     const lines = getEntryDenominations(entry);
 
     if (entry.eventType === 'allocation' && entry.status === 'Accepted') {
@@ -142,14 +143,20 @@ export function computeCashierBonoStockByDenom(
 
 export function computeWaiterBonoStockByDenom(
   entries: BonoHandoverEntry[],
-  cashierId: string,
+  cashierId: string | ((id: string) => boolean),
   waiterId: string
 ): Map<number, number> {
   const held = new Map<number, number>();
   if (!waiterId) return held;
+  const matchCashier =
+    typeof cashierId === 'function'
+      ? cashierId
+      : cashierId
+      ? (id: string) => id === cashierId
+      : () => true;
 
   for (const entry of entries) {
-    if (cashierId && entry.cashierId !== cashierId) continue;
+    if (!matchCashier(entry.cashierId)) continue;
     const lines = getEntryDenominations(entry);
 
     if (entry.eventType === 'waiter_issue' && entry.waiterId === waiterId) {

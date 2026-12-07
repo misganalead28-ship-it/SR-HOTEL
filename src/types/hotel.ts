@@ -61,6 +61,7 @@ export interface RolePermissionConfig {
   capabilities: Record<PermissionCapabilityKey, boolean>;
   passwordHash?: string; // Stored only in server/offline salted verifier, stripped from UI DTO
   passwordCustomized?: boolean;
+  roleUsername?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -111,6 +112,10 @@ export interface InventoryItem {
   wacCost: number; // Weighted average cost in ETB
   layers: CostLayer[]; // For FIFO valuation
   lastUpdated: string;
+  storeUpdatedAt?: string;
+  barUpdatedAt?: string;
+  kitchenUpdatedAt?: string;
+  jebenaUpdatedAt?: string;
 }
 
 export type StockMovementType = 'stock_in' | 'stock_out' | 'wastage';
@@ -165,6 +170,7 @@ export interface StockRequisition {
   status: RequisitionStatus;
   handledBy?: string;
   handledDate?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -188,6 +194,7 @@ export interface StorePurchase {
   receivedBy?: string; // Storekeeper
   receivedDate?: string;
   notes?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -206,6 +213,7 @@ export interface StoreReconciliation {
   status: 'Pending Confirmation' | 'Reconciled';
   confirmedBy?: string;
   confirmedDate?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -237,6 +245,7 @@ export interface BarSale {
   voidedAt?: string;
   transactionId?: string;
   recordedBy: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -262,6 +271,7 @@ export interface KitchenBonoOrder {
   voidReason?: string;
   voidedBy?: string;
   voidedAt?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -344,6 +354,7 @@ export interface BonoHandoverEntry {
   createdBy: string;
   acceptedBy?: string;
   acceptedAt?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -389,6 +400,7 @@ export interface FinanceOwnerSubmission {
   status: 'Submitted to Owner' | 'Acknowledged by Owner';
   acknowledgedBy?: string;
   acknowledgedDate?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -415,6 +427,7 @@ export interface BottleReturnEntry {
   confirmedDate?: string;
   lastUpdated?: string;
   updatedBy?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -476,6 +489,7 @@ export interface MenuItem {
   available: boolean;
   unavailableDate?: string; // YYYY-MM-DD for same-day "Unavailable Today" toggle
   recipe: RecipeIngredient[];
+  updatedAt?: string;
 }
 
 export type TicketItemStatus = 'Pending' | 'Preparing' | 'Ready' | 'Voided';
@@ -613,6 +627,7 @@ export interface PayrollRun {
   approvalStatus?: 'Pending Owner Approval' | 'Approved';
   approvedBy?: string;
   approvedDate?: string;
+  updatedAt?: string;
   lines: PayrollLine[];
 }
 
@@ -657,6 +672,7 @@ export interface FinancialTransaction {
   settledDate?: string;
   recordedBy: string;
   approvedBy?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -719,6 +735,8 @@ export interface HotelDatabase {
   bottleReturns: BottleReturnEntry[];
   dayLocks: DayLock[];
   employees: Employee[];
+  deletedEmployeeIds?: string[];
+  deletedUserIds?: string[];
   loans: StaffLoan[];
   payrollRuns: PayrollRun[];
   transactions: FinancialTransaction[];

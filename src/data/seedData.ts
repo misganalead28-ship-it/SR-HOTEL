@@ -47,17 +47,6 @@ export function createSeedDatabase(): HotelDatabase {
       pinCode: '1001',
       active: true,
     },
-    {
-      id: 'usr-manager',
-      username: 'manager',
-      name: 'Ato Samuel Tadesse',
-      amharicName: 'አቶ ሳሙኤል ታደሰ',
-      email: 'samuel.manager@sidamarediethotel.et',
-      role: 'manager',
-      phone: '+251 916 540 211',
-      pinCode: '1002',
-      active: true,
-    },
   ];
 
   // Zero dining tables, rooms/beds, or hall rentals
@@ -1903,22 +1892,7 @@ export function createSeedDatabase(): HotelDatabase {
     },
   ];
 
-  const employees: Employee[] = [
-    {
-      id: 'emp-samuel',
-      employeeCode: 'SRH-001',
-      name: 'Samuel Tadesse',
-      amharicName: 'ሳሙኤል ታደሰ',
-      roleTitle: 'Hotel Manager',
-      department: 'Management',
-      basicSalary: 14500,
-      transportAllowance: 1200,
-      positionAllowance: 1800,
-      bankOrTelebirr: 'CBE 1000248891234',
-      hireDate: '2024-03-01',
-      status: 'Active',
-    },
-  ];
+  const employees: Employee[] = [];
 
   const loans: StaffLoan[] = [];
 
@@ -1986,7 +1960,7 @@ export function createSeedDatabase(): HotelDatabase {
       totalCost: 13500,
       supplierName: 'Sidama Grain Traders',
       invoiceNumber: 'SGT-4402',
-      recordedBy: 'Ato Samuel Tadesse',
+      recordedBy: 'Kidist Zenebe',
       status: 'Received',
       receivedBy: 'Ato Dawit Lemma',
       receivedDate: yesterday,
@@ -2337,6 +2311,8 @@ export function createSeedDatabase(): HotelDatabase {
     bottleReturns,
     dayLocks,
     employees,
+    deletedEmployeeIds: [],
+    deletedUserIds: [],
     loans,
     payrollRuns,
     transactions,
@@ -2349,7 +2325,7 @@ export function createSeedDatabase(): HotelDatabase {
         module: 'System',
         action: 'CREATE',
         summary:
-          'Initialized Sidama Rediet Hotel (Owner & Manager active; ready for one-step staff onboarding).',
+          'Initialized Sidama Rediet Hotel (Primary Owner account active; ready for clean staff onboarding).',
       },
     ],
   };

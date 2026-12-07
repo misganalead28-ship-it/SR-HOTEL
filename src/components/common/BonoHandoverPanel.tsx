@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useHotel } from '../../context/HotelContext';
-import { BonoVarianceReason, PaymentMethod } from '../../types/hotel';
+import { BonoVarianceReason, PaymentMethod, SystemUser } from '../../types/hotel';
 import {
   computeCashierBonoStockByDenom,
   computeLinesFaceValue,
@@ -106,15 +106,41 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
   } = useHotel();
 
   const today = getTodayISO();
-  const cashiers = useMemo(
-    () => db.users.filter((user) => user.active && user.role === 'cashier'),
-    [db.users]
-  );
+  const cashiers = useMemo(() => {
+    const activeCashiers = db.users.filter((user) => user.active && user.role === 'cashier');
+    if (activeCashiers.length > 0) return activeCashiers;
+    const cashierRp = (db.rolePermissions ?? []).find((r) => r.role === 'cashier');
+    if (cashierRp && !cashierRp.active) return [];
+    const fallbackCashier: SystemUser = {
+      id: 'usr-cashier',
+      username: cashierRp?.roleUsername || 'cashier',
+      name: language === 'am' ? 'ገንዘብ ተቀባይ (Cashier Role)' : 'Cashier (Default Role)',
+      amharicName: 'ገንዘብ ተቀባይ',
+      email: 'cashier@sidamarediethotel.et',
+      role: 'cashier',
+      phone: '',
+      active: true,
+    };
+    return [fallbackCashier];
+  }, [db.users, db.rolePermissions, language]);
   const waiters = useMemo(
     () => resolveActiveWaiters(db.employees, db.users),
     [db.employees, db.users]
   );
   const entries = db.bonoHandoverEntries ?? [];
+
+  const hasDedicatedDefaultCashierUser = useMemo(
+    () => db.users.some((u) => u.id === 'usr-cashier' && u.active),
+    [db.users]
+  );
+  const isMyCashierEntry = React.useCallback(
+    (entryCashierId: string) =>
+      entryCashierId === activeUser.id ||
+      (activeUser.role === 'cashier' &&
+        entryCashierId === 'usr-cashier' &&
+        (activeUser.id === 'usr-cashier' || !hasDedicatedDefaultCashierUser)),
+    [activeUser.id, activeUser.role, hasDedicatedDefaultCashierUser]
+  );
 
   const [savedCustomValues, setSavedCustomValues] = useState<number[]>(loadSavedBonoValues);
   const configuredBonoValues = useMemo(() => {
@@ -223,8 +249,8 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
 
   // Derived Cashier metrics
   const cashierEntries = useMemo(
-    () => entries.filter((entry) => entry.cashierId === activeUser.id),
-    [entries, activeUser.id]
+    () => entries.filter((entry) => isMyCashierEntry(entry.cashierId)),
+    [entries, isMyCashierEntry]
   );
   const pendingAllocations = useMemo(
     () =>
@@ -232,13 +258,13 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
         (entry) =>
           entry.eventType === 'allocation' &&
           entry.status === 'Pending Cashier Acceptance' &&
-          entry.cashierId === activeUser.id
+          isMyCashierEntry(entry.cashierId)
       ),
-    [entries, activeUser.id]
+    [entries, isMyCashierEntry]
   );
   const cashierStockByDenom = useMemo(
-    () => computeCashierBonoStockByDenom(entries, activeUser.id),
-    [entries, activeUser.id]
+    () => computeCashierBonoStockByDenom(entries, isMyCashierEntry),
+    [entries, isMyCashierEntry]
   );
   const availableStockDenoms = useMemo(
     () =>
@@ -307,7 +333,7 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
   const waiterOptions = useMemo(
     () =>
       waiters.map((waiter) => {
-        const heldMap = computeWaiterBonoStockByDenom(entries, activeUser.id, waiter.id);
+        const heldMap = computeWaiterBonoStockByDenom(entries, isMyCashierEntry, waiter.id);
         const heldLines = Array.from(heldMap.entries()).map(([bonoValue, quantity]) => ({
           bonoValue,
           quantity,
@@ -324,7 +350,7 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
           heldValue: totalHeldValue,
         };
       }),
-    [waiters, entries, activeUser.id]
+    [waiters, entries, isMyCashierEntry]
   );
 
   const activeIssueWaiterId = issueWaiterId || waiters[0]?.id || '';

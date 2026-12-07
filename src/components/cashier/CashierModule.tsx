@@ -132,15 +132,28 @@ export const CashierModule: React.FC = () => {
     setFeedback(null);
   }, [activeTaskId]);
 
+  const hasDedicatedDefaultCashierUser = useMemo(
+    () => db.users.some((u) => u.id === 'usr-cashier' && u.active),
+    [db.users]
+  );
+  const isMyCashierEntry = React.useCallback(
+    (entryCashierId: string) =>
+      entryCashierId === activeUser.id ||
+      (activeUser.role === 'cashier' &&
+        entryCashierId === 'usr-cashier' &&
+        (activeUser.id === 'usr-cashier' || !hasDedicatedDefaultCashierUser)),
+    [activeUser.id, activeUser.role, hasDedicatedDefaultCashierUser]
+  );
+
   const pendingAllocationsCount = useMemo(
     () =>
       (db.bonoHandoverEntries ?? []).filter(
         (entry) =>
           entry.eventType === 'allocation' &&
           entry.status === 'Pending Cashier Acceptance' &&
-          entry.cashierId === activeUser.id
+          isMyCashierEntry(entry.cashierId)
       ).length,
-    [db.bonoHandoverEntries, activeUser.id]
+    [db.bonoHandoverEntries, isMyCashierEntry]
   );
 
   const unifiedBonos = useMemo<UnifiedBonoRow[]>(() => {
@@ -212,9 +225,9 @@ export const CashierModule: React.FC = () => {
   const openGateStatus = useMemo(() => {
     const activeWaiters = resolveActiveWaiters(db.employees, db.users);
     const entries = db.bonoHandoverEntries ?? [];
-    const scopeCashierId = activeUser.role === 'cashier' ? activeUser.id : '';
+    const scopeCashierMatcher = activeUser.role === 'cashier' ? isMyCashierEntry : '';
     const unsettledWaiters = activeWaiters.filter(
-      (w) => computeWaiterBonoStockByDenom(entries, scopeCashierId, w.id).size > 0
+      (w) => computeWaiterBonoStockByDenom(entries, scopeCashierMatcher, w.id).size > 0
     );
     const unconfirmedCarryovers = entries.filter(
       (e) => e.eventType === 'shift_rollover' && e.carryover !== false && !e.carryoverAccepted
@@ -224,15 +237,15 @@ export const CashierModule: React.FC = () => {
       unconfirmedCarryovers,
       totalOpen: unsettledWaiters.length + unconfirmedCarryovers.length,
     };
-  }, [db.employees, db.users, db.bonoHandoverEntries, activeUser.id, activeUser.role]);
+  }, [db.employees, db.users, db.bonoHandoverEntries, activeUser.role, isMyCashierEntry]);
 
   const reconciliation = useMemo(() => {
     const entries = db.bonoHandoverEntries ?? [];
-    const scopeCashierId = activeUser.role === 'cashier' ? activeUser.id : '';
+    const scopeCashierMatcher = activeUser.role === 'cashier' ? isMyCashierEntry : null;
     const scopedWaiterEntries = entries.filter(
       (entry) =>
         entry.date === todayISO &&
-        (!scopeCashierId || entry.cashierId === scopeCashierId) &&
+        (!scopeCashierMatcher || scopeCashierMatcher(entry.cashierId)) &&
         (entry.eventType === 'settlement' ||
           entry.eventType === 'replenish_cash' ||
           entry.eventType === 'replenish_transfer_credit') &&
@@ -320,7 +333,11 @@ export const CashierModule: React.FC = () => {
 
     const activeWaiters = resolveActiveWaiters(db.employees, db.users);
     const openFloats = activeWaiters.reduce((total, waiter) => {
-      const stock = computeWaiterBonoStockByDenom(entries, scopeCashierId, waiter.id);
+      const stock = computeWaiterBonoStockByDenom(
+        entries,
+        scopeCashierMatcher ?? '',
+        waiter.id
+      );
       return (
         total +
         Array.from(stock.entries()).reduce(
@@ -367,8 +384,8 @@ export const CashierModule: React.FC = () => {
     db.bills,
     db.employees,
     db.users,
-    activeUser.id,
     activeUser.role,
+    isMyCashierEntry,
     todayISO,
     openGateStatus.unsettledWaiters,
   ]);

@@ -123,6 +123,15 @@ export const FinanceModule: React.FC = () => {
       window.setTimeout(() => setBusyKey(null), 350);
     }
   };
+  const runAsyncLocked = async <T,>(key: string, fn: () => Promise<T>): Promise<T | undefined> => {
+    if (busyKey !== null) return undefined;
+    setBusyKey(key);
+    try {
+      return await fn();
+    } finally {
+      window.setTimeout(() => setBusyKey(null), 350);
+    }
+  };
 
   // Owner submission state
   const [ownerPeriod, setOwnerPeriod] = useState(`Finance Summary (${todayISO})`);
@@ -408,8 +417,8 @@ export const FinanceModule: React.FC = () => {
   const handleAddStaffSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!empName.trim() || !empBasic) return;
-    runLocked('add-staff', () => {
-      addEmployee({
+    void runAsyncLocked('add-staff', async () => {
+      const res = await addEmployee({
         employeeCode: empCode.trim() || `SRH-${String(db.employees.length + 1).padStart(3, '0')}`,
         name: empName.trim(),
         amharicName: empAmName.trim() || empName.trim(),
@@ -422,6 +431,10 @@ export const FinanceModule: React.FC = () => {
         hireDate: empHire,
         status: 'Active',
       });
+      if (!res.ok) {
+        setFeedback({ ok: false, text: res.error ?? 'Failed to register employee.' });
+        return;
+      }
       setShowAddStaffModal(false);
       setEmpCode('');
       setEmpName('');
@@ -439,9 +452,9 @@ export const FinanceModule: React.FC = () => {
 
   const handleConfirmDeleteEmployee = () => {
     if (!confirmDeleteEmp) return;
-    runLocked(`del-emp-${confirmDeleteEmp.id}`, () => {
-      const target = confirmDeleteEmp;
-      const res = deleteEmployee(target.id);
+    const target = confirmDeleteEmp;
+    void runAsyncLocked(`del-emp-${target.id}`, async () => {
+      const res = await deleteEmployee(target.id);
       setConfirmDeleteEmp(null);
       if (!res.ok) {
         setFeedback({ ok: false, text: res.error ?? 'Failed to delete employee.' });
@@ -1295,7 +1308,10 @@ export const FinanceModule: React.FC = () => {
                           <select
                             value={emp.status}
                             onChange={(e) =>
-                              updateEmployeeStatus(emp.id, e.target.value as Employee['status'])
+                              void updateEmployeeStatus(
+                                emp.id,
+                                e.target.value as Employee['status']
+                              )
                             }
                             className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
                           >

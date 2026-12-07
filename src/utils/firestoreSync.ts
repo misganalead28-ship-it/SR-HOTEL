@@ -834,12 +834,14 @@ export async function purgeNonOwnerStaffFromFirestore(
     const usersSnap = await getDocs(buildScopedQuery('system_users', uid));
     for (const d of usersSnap.docs) {
       const role = String(d.data()?.role ?? '');
-      if (role !== 'owner' && role !== 'manager') {
+      if (role !== 'owner') {
         ops.push((batch) => batch.delete(d.ref));
       }
     }
-  } catch {
-    // Non-fatal
+  } catch (err) {
+    if (!isTransientFirestoreError(err)) {
+      handleFirestoreError(err, OperationType.DELETE, 'system_users');
+    }
   }
 
   try {
@@ -849,12 +851,14 @@ export async function purgeNonOwnerStaffFromFirestore(
     for (const d of grantsSnap.docs) {
       const role = String(d.data()?.role ?? '');
       const email = String(d.data()?.email ?? d.id ?? '');
-      if (role !== 'owner' && role !== 'manager' && !isBootstrappedAdminEmail(email)) {
+      if (role !== 'owner' && !isBootstrappedAdminEmail(email)) {
         ops.push((batch) => batch.delete(d.ref));
       }
     }
-  } catch {
-    // Non-fatal
+  } catch (err) {
+    if (!isTransientFirestoreError(err)) {
+      handleFirestoreError(err, OperationType.DELETE, 'user_grants');
+    }
   }
 
   const keptEmployeeIds = new Set<string>();
@@ -863,14 +867,16 @@ export async function purgeNonOwnerStaffFromFirestore(
     for (const d of empSnap.docs) {
       const id = String(d.data()?.id ?? d.id);
       const title = String(d.data()?.roleTitle ?? '').trim().toLowerCase();
-      if (id === 'emp-samuel' || title === 'owner' || title === 'hotel manager' || title === 'manager') {
+      if (id !== 'emp-samuel' && title === 'owner') {
         keptEmployeeIds.add(id);
       } else {
         ops.push((batch) => batch.delete(d.ref));
       }
     }
-  } catch {
-    // Non-fatal
+  } catch (err) {
+    if (!isTransientFirestoreError(err)) {
+      handleFirestoreError(err, OperationType.DELETE, 'employees');
+    }
   }
 
   try {
@@ -906,7 +912,7 @@ export async function purgeNonOwnerStaffFromFirestore(
     const rpSnap = await getDocs(buildScopedQuery('role_permissions', uid));
     for (const d of rpSnap.docs) {
       const role = String(d.data()?.role ?? d.id);
-      if (role !== 'owner' && role !== 'manager') {
+      if (role !== 'owner') {
         ops.push((batch) =>
           batch.update(d.ref, {
             passwordCustomized: false,
