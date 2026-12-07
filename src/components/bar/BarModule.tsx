@@ -168,7 +168,11 @@ export const BarModule: React.FC = () => {
     );
     const total = activeRows.reduce((sum, s) => sum + s.totalAmount, 0);
     const pendingCashier = db.barSales.filter(
-      (s) => !s.voided && s.cashierStatus !== 'Voided' && (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier'
+      (s) =>
+        s.date === todayISO &&
+        !s.voided &&
+        s.cashierStatus !== 'Voided' &&
+        (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier'
     );
     const unsubmittedBonos = pendingCashier.filter((s) => !s.handedOverToCashier);
     const unsubmittedTotal = unsubmittedBonos.reduce((sum, s) => sum + s.totalAmount, 0);

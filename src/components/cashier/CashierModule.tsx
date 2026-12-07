@@ -1109,7 +1109,11 @@ export const CashierModule: React.FC = () => {
                   <div className="flex items-center gap-1.5 shrink-0 no-print">
                     <button
                       type="button"
-                      disabled={todayLocked || busyKey === `sync-${bono.id}`}
+                      disabled={
+                        todayLocked ||
+                        busyKey === `sync-${bono.id}` ||
+                        (bono.kind === 'bar' && !bono.handedOverToCashier)
+                      }
                       onClick={() => handleConfirmSync(bono)}
                       className="px-3.5 py-2 bg-[#4D7C5B] hover:bg-[#3B6448] text-white text-xs font-bold rounded-lg cursor-pointer disabled:opacity-50"
                     >

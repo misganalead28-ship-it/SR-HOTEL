@@ -83,6 +83,7 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
       // Unsubmitted bonos collected from waiters (resets to 0 upon handover or Cashier sync)
       const unsubmittedBonos = db.barSales.filter(
         (s) =>
+          s.date === todayISO &&
           !s.voided &&
           s.cashierStatus !== 'Voided' &&
           (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier' &&

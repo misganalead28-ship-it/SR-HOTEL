@@ -5934,9 +5934,21 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     creditParty,
   }) => {
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
+    if (activeUser.role !== 'cashier') {
+      return { ok: false, error: 'Only the Cashier may authorize and reconcile a Bar handover.' };
+    }
     const sale = db.barSales.find((b) => b.id === bonoId);
     if (!sale || sale.voided || sale.cashierStatus === 'Voided') {
       return { ok: false, error: 'Bar Bono not found or already voided.' };
+    }
+    if (!sale.handedOverToCashier) {
+      return {
+        ok: false,
+        error:
+          prefs.language === 'am'
+            ? 'ይህ ቦኖ በባር ወደ ካሸር ገና አልተረከበም። በባር ቁጥር ማስረከብ መጀመር አለበት።'
+            : 'This Bar Bono has not been handed over to Cashier. Barman handover is required first.',
+      };
     }
     if (sale.cashierStatus === 'Synced with Cashier') {
       return { ok: false, error: 'Bar Bono already reconciled with Cashier.' };
@@ -6058,8 +6070,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const handoverBarBonosToCashier: HotelContextValue['handoverBarBonosToCashier'] = () => {
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
+    if (!['barman', 'owner', 'manager'].includes(activeUser.role)) {
+      return { ok: false, error: 'Only Barman, Owner, or Manager may submit a Bar handover.' };
+    }
+    const today = getTodayISO();
     const pending = db.barSales.filter(
       (s) =>
+        s.date === today &&
         !s.voided &&
         s.cashierStatus !== 'Voided' &&
         (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier' &&
