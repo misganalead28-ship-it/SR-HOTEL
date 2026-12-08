@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Ban,
   BarChart3,
-  Box,
   Boxes,
   Calendar,
   Check,
@@ -16,11 +15,9 @@ import {
   Eye,
   EyeOff,
   FileCheck2,
-  FileWarning,
   KeyRound,
   Lock,
   PackagePlus,
-  Plus,
   QrCode,
   RotateCcw,
   Scale,
@@ -36,19 +33,12 @@ import {
 import { useHotel } from '../../context/HotelContext';
 import {
   AppModule,
-  BonoExceptionType,
-  BonoStation,
   Employee,
   PaymentMethod,
   PermissionCapabilityKey,
   UserRole,
 } from '../../types/hotel';
-import {
-  STANDARD_BONO_VALUES,
-  computeDropBoxTotalsByStation,
-  computeThreeWayAuditSummary,
-  formatDenominationSummary,
-} from '../../utils/bonoUtils';
+import { computeThreeWayAuditSummary } from '../../utils/bonoUtils';
 import {
   formatDisplayDate,
   formatETB,
@@ -71,7 +61,6 @@ import {
   UNIFIED_DEFAULT_PASSWORD,
   hasDuplicatePaymentReference,
   isDigitalBankMethod,
-  resolveActiveWaiters,
 } from '../../utils/staffHelpers';
 import { PrintHeader } from '../common/PrintHeader';
 import { TableExportBar } from '../common/TableExportBar';
@@ -100,14 +89,6 @@ const SUPPLIER_PRESETS = [
 ];
 
 const PAYMENT_OPTIONS: PaymentMethod[] = ['Cash', 'Bank Transfer', 'Telebirr', 'CBE Birr'];
-
-const DROPBOX_STATIONS: BonoStation[] = ['Bar', 'Kitchen', 'Jebena Buna'];
-const EXCEPTION_TYPES: BonoExceptionType[] = [
-  'Customer Walk-Out',
-  'Excess Cash/Bono',
-  'Improper Bono Handling',
-  'Order/Void Error',
-];
 
 interface PendingWipeAction {
   scope: TestWipeScope;
@@ -142,8 +123,6 @@ export const OwnerManagerModule: React.FC = () => {
     purgeNonOwnerStaff,
     updateEmployeeStatus,
     deleteEmployee,
-    recordDropBoxCount,
-    recordBonoException,
     restoreBackup,
     wipeTestData,
     reloadCatalogFromCsv,
@@ -174,8 +153,6 @@ export const OwnerManagerModule: React.FC = () => {
   const [stockSubView, setStockSubView] = useState<'purchase' | 'monitor' | 'qr_avail'>('purchase');
   const [auditSubView, setAuditSubView] = useState<
     | 'three_way'
-    | 'dropbox'
-    | 'exceptions'
     | 'bonos_voids'
     | 'bottles'
     | 'locks_trail'
@@ -191,23 +168,6 @@ export const OwnerManagerModule: React.FC = () => {
     'ALL'
   );
   const [bottleUnitFilter, setBottleUnitFilter] = useState<'ALL' | 'Crate' | 'Bottle'>('ALL');
-  const [dropStation, setDropStation] = useState<BonoStation>('Bar');
-  const [dropOpenedBy, setDropOpenedBy] = useState(activeUser.name);
-  const [dropDenomQtys, setDropDenomQtys] = useState<Record<number, string>>({
-    50: '',
-    100: '',
-    200: '',
-    500: '',
-  });
-  const [customDenomValue, setCustomDenomValue] = useState('');
-  const [customDenomQty, setCustomDenomQty] = useState('');
-  const [customLines, setCustomLines] = useState<Array<{ bonoValue: number; quantity: number }>>([]);
-  const [dropNotes, setDropNotes] = useState('');
-  const [excType, setExcType] = useState<BonoExceptionType>('Customer Walk-Out');
-  const [excWaiterId, setExcWaiterId] = useState('');
-  const [excStation, setExcStation] = useState<'' | BonoStation>('');
-  const [excAmount, setExcAmount] = useState('');
-  const [excNotes, setExcNotes] = useState('');
   const [unlockTargetDate, setUnlockTargetDate] = useState<string | null>(null);
   const [unlockReason, setUnlockReason] = useState('');
   const [pendingWipe, setPendingWipe] = useState<PendingWipeAction | null>(null);
@@ -425,34 +385,6 @@ export const OwnerManagerModule: React.FC = () => {
     [auditDate, db.bonoHandoverEntries, db.barSales, db.kitchenBonos, db.transactions]
   );
 
-  const dropBoxByStationEntries = useMemo(
-    () => computeDropBoxTotalsByStation(db.bonoHandoverEntries, auditDate),
-    [db.bonoHandoverEntries, auditDate]
-  );
-
-  const dayDropBoxLogs = useMemo(
-    () =>
-      db.bonoHandoverEntries.filter(
-        (e) => e.eventType === 'dropbox_count' && e.date === auditDate
-      ),
-    [db.bonoHandoverEntries, auditDate]
-  );
-
-  const bonoExceptions = useMemo(
-    () => db.bonoHandoverEntries.filter((e) => e.eventType === 'bono_exception'),
-    [db.bonoHandoverEntries]
-  );
-
-  const highValueAlerts = useMemo(
-    () => db.bonoHandoverEntries.filter((e) => e.highValueAlert),
-    [db.bonoHandoverEntries]
-  );
-
-  const waiterOptions = useMemo(
-    () => resolveActiveWaiters(db.employees, db.users),
-    [db.employees, db.users]
-  );
-
   const aq = auditSearch.trim().toLowerCase();
 
   const unifiedAuditBonos = useMemo(() => {
@@ -492,7 +424,32 @@ export const OwnerManagerModule: React.FC = () => {
       creditParty: b.isCredit ? b.creditParty ?? 'Credit' : '',
     }));
 
-    return [...kitchenFamily, ...barRows]
+    const aggregateBarRows = (db.bonoHandoverEntries ?? [])
+      .filter(
+        (e) =>
+          e.eventType === 'bar_handover' &&
+          !(Array.isArray(e.sourceSaleIds) && e.sourceSaleIds.length > 0)
+      )
+      .map((e) => ({
+        id: `bh-${e.id}`,
+        bonoNumber: e.id.slice(-6).toUpperCase(),
+        stream: 'bar_bono' as const,
+        date: e.date,
+        itemName:
+          e.notes?.trim() ||
+          (language === 'am' ? 'በዕለቱ የተሸጠ መጠጥ' : 'Daily Bar Drinks Sales Cash'),
+        quantity: 1,
+        totalAmount: e.collectedCash ?? e.bonoValue ?? 0,
+        status:
+          e.status === 'AUTHORIZED' ? 'Synced with Cashier' : 'Pending Cashier',
+        voided: false,
+        voidReason: '',
+        voidedBy: '',
+        recordedBy: e.createdBy,
+        creditParty: '',
+      }));
+
+    return [...kitchenFamily, ...barRows, ...aggregateBarRows]
       .filter((row) => {
         if (bonoStreamFilter === 'VOIDED' && !row.voided) return false;
         if (
@@ -511,7 +468,7 @@ export const OwnerManagerModule: React.FC = () => {
         );
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [db.kitchenBonos, db.barSales, bonoStreamFilter, aq]);
+  }, [db.kitchenBonos, db.barSales, db.bonoHandoverEntries, bonoStreamFilter, aq, language]);
 
   const filteredBottleLedger = useMemo(() => {
     return db.bottleReturns.filter((b) => {
@@ -576,7 +533,7 @@ export const OwnerManagerModule: React.FC = () => {
       },
       {
         id: 'issue_bono',
-        label: language === 'am' ? 'የቦኖ ፍሎት መስጠት' : 'Issue Bono Float',
+        label: language === 'am' ? 'የካሸር መነሻ ገንዘብ' : 'Cashier Starting Cash',
       },
       {
         id: 'audit_reconcile',
@@ -641,6 +598,7 @@ export const OwnerManagerModule: React.FC = () => {
     db.storePurchases.forEach((p) => p.date && dateSet.add(p.date.slice(0, 10)));
     db.movements.forEach((m) => m.date && dateSet.add(m.date.slice(0, 10)));
     db.barSales.forEach((b) => b.date && dateSet.add(b.date.slice(0, 10)));
+    (db.bonoHandoverEntries ?? []).forEach((e) => e.date && dateSet.add(e.date.slice(0, 10)));
     db.kitchenBonos.forEach((k) => k.date && dateSet.add(k.date.slice(0, 10)));
     db.bottleReturns.forEach((br) => br.date && dateSet.add(br.date.slice(0, 10)));
     db.cashierHandovers.forEach((ch) => ch.date && dateSet.add(ch.date.slice(0, 10)));
@@ -717,13 +675,25 @@ export const OwnerManagerModule: React.FC = () => {
     const purchasesTotal = purchases.reduce((s, p) => s + p.totalCost, 0);
 
     const periodBarSales = db.barSales.filter((b) => matchesSelectedPeriod(b.date));
+    const periodAggregateBarHandovers = (db.bonoHandoverEntries ?? []).filter(
+      (e) =>
+        e.eventType === 'bar_handover' &&
+        (e.status === 'AUTHORIZED' || e.status === 'PENDING_CASHIER_AUTH') &&
+        !(Array.isArray(e.sourceSaleIds) && e.sourceSaleIds.length > 0) &&
+        matchesSelectedPeriod(e.date)
+    );
     const periodKitchenBonos = db.kitchenBonos.filter((k) => matchesSelectedPeriod(k.date));
 
     const validBar = periodBarSales.filter((b) => !b.voided && b.cashierStatus !== 'Voided');
     const validKitchen = periodKitchenBonos.filter(
       (k) => !k.voided && k.cashierStatus !== 'Voided'
     );
-    const barTotal = validBar.reduce((s, b) => s + b.totalAmount, 0);
+    const barTotal =
+      validBar.reduce((s, b) => s + b.totalAmount, 0) +
+      periodAggregateBarHandovers.reduce(
+        (s, e) => s + (e.collectedCash ?? e.bonoValue ?? 0),
+        0
+      );
     const kitchenTicketTotal = validKitchen
       .filter((k) => (k.ticketType ?? 'kitchen_ticket') === 'kitchen_ticket')
       .reduce((s, k) => s + k.totalAmount, 0);
@@ -793,7 +763,7 @@ export const OwnerManagerModule: React.FC = () => {
       butcheryTotal,
       jebenaTotal,
       totalBonoValue: barTotal + kitchenTicketTotal + butcheryTotal + jebenaTotal,
-      totalBonoCount: validBar.length + validKitchen.length,
+      totalBonoCount: validBar.length + periodAggregateBarHandovers.length + validKitchen.length,
       voidedCount,
       movements,
       stockInVal,
@@ -877,85 +847,6 @@ export const OwnerManagerModule: React.FC = () => {
     });
   };
 
-  const handleAddCustomDenom = () => {
-    const val = Number(customDenomValue);
-    const qNum = Math.floor(Number(customDenomQty));
-    if (!Number.isFinite(val) || val <= 0 || !Number.isFinite(qNum) || qNum <= 0) {
-      setFeedback({
-        ok: false,
-        text: 'Enter a positive custom bono value (ETB) and quantity.',
-      });
-      return;
-    }
-    setCustomLines((prev) => [...prev, { bonoValue: val, quantity: qNum }]);
-    setCustomDenomValue('');
-    setCustomDenomQty('');
-  };
-
-  const handleSaveDropBox = (e: React.FormEvent) => {
-    e.preventDefault();
-    runLocked('save_dropbox', () => {
-      const standardLines = STANDARD_BONO_VALUES.map((val) => ({
-        bonoValue: val,
-        quantity: Math.floor(Number(dropDenomQtys[val] || 0)),
-      })).filter((l) => l.quantity > 0);
-      const allLines = [...standardLines, ...customLines];
-      const openedByVal = dropOpenedBy.trim() || activeUser.name;
-      const res = recordDropBoxCount({
-        date: auditDate,
-        station: dropStation,
-        lines: allLines,
-        openedBy: openedByVal,
-        notes: dropNotes.trim() || undefined,
-      });
-      if (!res.ok) {
-        setFeedback({ ok: false, text: res.error ?? 'Failed to record Drop Box count.' });
-        return;
-      }
-      setFeedback({
-        ok: true,
-        text:
-          language === 'am'
-            ? `የ${dropStation} ድሮፕ ቦክስ ቆጠራ (${openedByVal}) ተመዝግቧል።`
-            : `Locked Drop Box count recorded for ${dropStation} (Opened By: ${openedByVal}).`,
-      });
-      setDropDenomQtys({ 50: '', 100: '', 200: '', 500: '' });
-      setCustomLines([]);
-      setCustomDenomValue('');
-      setCustomDenomQty('');
-      setDropNotes('');
-    });
-  };
-
-  const handleSaveException = (e: React.FormEvent) => {
-    e.preventDefault();
-    runLocked('save_bono_exception', () => {
-      const res = recordBonoException({
-        date: auditDate,
-        exceptionType: excType,
-        waiterId: excWaiterId || undefined,
-        station: excStation || undefined,
-        amount: excAmount ? Number(excAmount) : undefined,
-        notes: excNotes,
-      });
-      if (!res.ok) {
-        setFeedback({ ok: false, text: res.error ?? 'Failed to record bono exception.' });
-        return;
-      }
-      setFeedback({
-        ok: true,
-        text:
-          language === 'am'
-            ? 'የቦኖ ልዩነት ወደ ኦዲት መዝገብ ተመዝግቧል።'
-            : `Bono exception (${excType}) logged to audit trail.`,
-      });
-      setExcWaiterId('');
-      setExcStation('');
-      setExcAmount('');
-      setExcNotes('');
-    });
-  };
-
   const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1036,7 +927,7 @@ export const OwnerManagerModule: React.FC = () => {
           'Owner purchases sent to Store',
         ],
         [
-          '4-Stream Bonos (Bar, Kitchen, Butchery, Jebena)',
+          '4-Stream Cash Sales (Bar, Kitchen, Butchery, Jebena)',
           completeReportData.totalBonoCount,
           completeReportData.totalBonoValue,
           `Bar: ${completeReportData.barTotal} | Kitchen: ${completeReportData.kitchenTicketTotal} | Butchery: ${completeReportData.butcheryTotal} | Jebena: ${completeReportData.jebenaTotal} | Voids: ${completeReportData.voidedCount}`,
@@ -1144,7 +1035,7 @@ export const OwnerManagerModule: React.FC = () => {
             </div>
             <div className="rounded-lg border border-emerald-200 bg-[#ECFDF5] p-3.5">
               <div className="text-[11px] font-semibold text-[#2E5A3D]">
-                {language === 'am' ? 'የዛሬ 3-መንገድ ኦዲት' : 'Today 3-Way Audit'}
+                {language === 'am' ? 'የዛሬ የገቢ ኦዲት' : 'Today Cash Audit'}
               </div>
               <div className="mt-1 text-sm font-bold text-slate-900">
                 {threeWayToday.isBalanced
@@ -1160,7 +1051,7 @@ export const OwnerManagerModule: React.FC = () => {
             {(
               [
                 { id: 'stock_in', label: language === 'am' ? 'ዕቃ ማስገባት (Stock-In)' : 'Stock-In & Purchases' },
-                { id: 'issue_bono', label: language === 'am' ? 'የቦኖ ፍሎት መስጠት' : 'Issue Bono Float' },
+                { id: 'issue_bono', label: language === 'am' ? 'የካሸር መነሻ ገንዘብ' : 'Cashier Starting Cash' },
                 { id: 'audit_reconcile', label: language === 'am' ? 'ማረጋገጫ እና ርክክብ' : 'Approvals & Reconciliations' },
                 { id: 'payroll', label: language === 'am' ? 'ደሞዝ ማጽደቅ' : 'Approve Payroll' },
                 { id: 'complete_info', label: language === 'am' ? 'የተሟላ መረጃ' : 'Complete Info' },
@@ -1564,7 +1455,7 @@ export const OwnerManagerModule: React.FC = () => {
       )}
 
       {/* =================================================================== */}
-      {/* TASK 2: ISSUE BONO FLOAT (OWNER -> CASHIER)                         */}
+      {/* TASK 2: ISSUE STARTING CASH (OWNER -> CASHIER)                      */}
       {/* =================================================================== */}
       {currentTask === 'issue_bono' && <BonoHandoverPanel mode="owner" />}
 
@@ -1577,10 +1468,8 @@ export const OwnerManagerModule: React.FC = () => {
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'three_way', en: '3-Way Audit', am: 'ባለ 3-መንገድ ኦዲት' },
-                  { id: 'dropbox', en: 'Drop Box Count', am: 'የሣጥን ቆጠራ' },
-                  { id: 'exceptions', en: 'Exceptions & Alerts', am: 'ልዩነቶች እና ማስጠንቀቂያ' },
-                  { id: 'bonos_voids', en: '4-Stream Bonos & Voids', am: 'ቦኖዎች እና የተሰረዙ' },
+                  { id: 'three_way', en: 'Cash Audit', am: 'የገቢ ኦዲት' },
+                  { id: 'bonos_voids', en: '4-Stream Cash Orders & Voids', am: 'የ4ቱ ክፍሎች ትዕዛዝ እና ስረዛ' },
                   { id: 'bottles', en: 'Empty Bottles', am: 'የጠርሙስ ሚዛን' },
                   { id: 'locks_trail', en: 'Day Locks & Trail', am: 'የተዘጉ ቀናት እና መዝገብ' },
                   { id: 'store', en: 'Store Reconciliations', am: 'የስቶር ማተሳሰቢያ' },
@@ -1605,7 +1494,7 @@ export const OwnerManagerModule: React.FC = () => {
               ))}
             </div>
 
-            {(auditSubView === 'three_way' || auditSubView === 'dropbox' || auditSubView === 'exceptions') && (
+            {auditSubView === 'three_way' && (
               <div className="flex items-center gap-1.5 shrink-0">
                 <Calendar className="w-3.5 h-3.5 text-[#D97706]" />
                 <input
@@ -1626,13 +1515,13 @@ export const OwnerManagerModule: React.FC = () => {
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
                       {language === 'am'
-                        ? 'የቦኖ ሣጥን እና ባለ 3-መንገድ ኦዲት ማጠቃለያ'
-                        : 'Drop Box & 3-Way Audit Comparison'}
+                        ? 'የካሽ እና የክፍሎች ሽያጭ ኦዲት ማጠቃለያ'
+                        : 'Cash & Department Sales Audit Comparison'}
                     </h2>
                     <p className="text-[11px] text-slate-500">
                       {language === 'am'
-                        ? 'የካሸር ገቢ = የድሮፕ ቦክስ ቆጠራ = የባር፣ ኪችን እና ጀበና ቡና ዕቃ'
-                        : 'Cashier Collected Revenue vs Locked Drop Box Physical Count vs Bar/Kitchen/Jebena Issued Goods'}
+                        ? 'የካሸር ገቢ = የባር፣ ኪችን፣ ስጋ ቤት እና ጀበና ቡና ሽያጭ'
+                        : 'Cashier Collected Revenue vs Bar, Kitchen, Butchery & Jebena Buna Cash Sales'}
                     </p>
                   </div>
                 </div>
@@ -1655,23 +1544,24 @@ export const OwnerManagerModule: React.FC = () => {
                     {formatETB(threeWaySelected.cashierTotalRevenue)}
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
-                    Replenish {formatETB(threeWaySelected.cashReplenishTotal + threeWaySelected.transferCreditReplenishTotal, false)}
+                    {language === 'am' ? 'ካሽ / ዝውውር' : 'Cash/Transfers'}{' '}
+                    {formatETB(threeWaySelected.cashReplenishTotal + threeWaySelected.transferCreditReplenishTotal, false)}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
                   <div className="text-[11px] font-semibold text-[#D97706] uppercase">
-                    {language === 'am' ? '2. የድሮፕ ቦክስ ቆጠራ' : '2. Drop Box Physical'}
+                    {language === 'am' ? '2. ባር እና ኪችን ሽያጭ' : '2. Bar & Kitchen Sales'}
                   </div>
                   <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
-                    {formatETB(threeWaySelected.dropBoxPhysicalTotal)}
+                    {formatETB(threeWaySelected.issuedByStation.Bar + threeWaySelected.issuedByStation.Kitchen)}
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
-                    Bar {formatETB(threeWaySelected.dropBoxByStation.Bar, false)} · Kit {formatETB(threeWaySelected.dropBoxByStation.Kitchen, false)}
+                    Bar {formatETB(threeWaySelected.issuedByStation.Bar, false)} · Kit {formatETB(threeWaySelected.issuedByStation.Kitchen, false)}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                   <div className="text-[11px] font-semibold text-slate-600 uppercase">
-                    {language === 'am' ? '3. የተሰጡ ዕቃዎች' : '3. Issued Goods'}
+                    {language === 'am' ? '3. ጠቅላላ የክፍሎች ሽያጭ' : '3. Total Department Sales'}
                   </div>
                   <div className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900">
                     {formatETB(threeWaySelected.issuedGoodsTotal)}
@@ -1688,7 +1578,7 @@ export const OwnerManagerModule: React.FC = () => {
                   }`}
                 >
                   <div className="text-[11px] font-semibold uppercase text-slate-700">
-                    {language === 'am' ? 'ሚዛን እና ልዩነት' : '3-Way Status'}
+                    {language === 'am' ? 'የኦዲት ሁኔታ' : 'Audit Status'}
                   </div>
                   <div
                     className={`mt-1 text-sm font-bold ${
@@ -1704,392 +1594,9 @@ export const OwnerManagerModule: React.FC = () => {
                       : `Variance: ${formatETB(threeWaySelected.discrepancyRevenueVsDropBox)}`}
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
-                    Rev vs Box: {formatETB(threeWaySelected.discrepancyRevenueVsDropBox)} · Box vs Goods: {formatETB(threeWaySelected.discrepancyDropBoxVsIssued)}
+                    Rev vs Depts: {formatETB(threeWaySelected.discrepancyRevenueVsDropBox)}
                   </div>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {auditSubView === 'dropbox' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 no-print">
-              <form
-                onSubmit={handleSaveDropBox}
-                className="bg-white border border-amber-200 rounded-xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
-              >
-                <div className="flex items-center gap-2.5 pb-3 border-b border-amber-100">
-                  <Box className="w-5 h-5 text-[#D97706]" />
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {language === 'am'
-                        ? 'የተቆለፈ የቦኖ ሣጥን ቆጠራ መዝግብ'
-                        : 'Record Locked Drop Box Physical Count'}
-                    </h3>
-                    <p className="text-[11px] text-slate-500">
-                      {language === 'am'
-                        ? 'ከባር፣ ኪችን ወይም ጀበና ቡና ሣጥን የተቆጠሩ ቦኖዎችን ይመዝግቡ።'
-                        : 'Count plastic bonos recovered from Bar, Kitchen, or Jebena Buna drop box.'}
-                    </p>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    {language === 'am' ? 'ክፍል ይምረጡ (Station LOV)' : 'Select Station (LOV)'}
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {DROPBOX_STATIONS.map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => setDropStation(st)}
-                        className={`py-2 px-3 text-xs font-bold rounded-lg border cursor-pointer transition-colors ${
-                          dropStation === st
-                            ? 'bg-[#D97706] text-white border-[#D97706]'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'
-                        }`}
-                      >
-                        {st}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                  {STANDARD_BONO_VALUES.map((val) => (
-                    <div key={val} className="p-2.5 rounded-lg bg-amber-50/50 border border-amber-200">
-                      <div className="font-mono font-bold text-[#D97706] mb-1">{val} ETB</div>
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={dropDenomQtys[val] ?? ''}
-                        onChange={(e) =>
-                          setDropDenomQtys((prev) => ({ ...prev, [val]: e.target.value }))
-                        }
-                        placeholder="Qty"
-                        className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded font-mono tabular-nums"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-end gap-2 text-xs">
-                  <div className="flex-1 min-w-[110px]">
-                    <label className="block font-semibold text-slate-600 mb-1">Custom ETB</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={customDenomValue}
-                      onChange={(e) => setCustomDenomValue(e.target.value)}
-                      placeholder="150"
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg font-mono"
-                    />
-                  </div>
-                  <div className="w-24">
-                    <label className="block font-semibold text-slate-600 mb-1">Qty</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={customDenomQty}
-                      onChange={(e) => setCustomDenomQty(e.target.value)}
-                      placeholder="Qty"
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg font-mono"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleAddCustomDenom}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-[#D97706] border border-amber-200 font-bold rounded-lg cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add</span>
-                  </button>
-                </div>
-
-                {customLines.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 text-xs">
-                    {customLines.map((cl, idx) => (
-                      <span
-                        key={`${cl.bonoValue}-${idx}`}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-200 rounded-lg font-mono"
-                      >
-                        {cl.quantity}×{cl.bonoValue} ETB
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCustomLines((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          className="text-rose-600 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      {language === 'am' ? 'የከፈተው ሰው' : 'Opened By'}
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={dropOpenedBy}
-                      onChange={(e) => setDropOpenedBy(e.target.value)}
-                      placeholder={activeUser.name}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      {language === 'am' ? 'ማስታወሻ (አማራጭ)' : 'Notes (Optional)'}
-                    </label>
-                    <input
-                      type="text"
-                      value={dropNotes}
-                      onChange={(e) => setDropNotes(e.target.value)}
-                      placeholder={language === 'am' ? 'የምሽት ፈረቃ ቆጠራ' : 'Shift box count note'}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={busyKey !== null}
-                  className="w-full py-2.5 bg-[#D97706] hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
-                >
-                  {language === 'am'
-                    ? `የ${dropStation} ድሮፕ ቦክስ ቆጠራ አስቀምጥ`
-                    : `Save ${dropStation} Drop Box Count`}
-                </button>
-              </form>
-
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="px-5 py-3.5 border-b border-slate-200 bg-amber-50/70 flex items-center justify-between">
-                  <span className="text-sm font-bold text-slate-900">
-                    {language === 'am' ? 'የተመዘገቡ የድሮፕ ቦክስ ቆጠራዎች' : 'Recorded Drop Box Counts'}
-                  </span>
-                  <span className="text-xs font-mono font-bold text-[#D97706] tabular-nums">
-                    {formatETB(threeWaySelected.dropBoxPhysicalTotal)} · Bar {dropBoxByStationEntries.Bar.count} · Kit {dropBoxByStationEntries.Kitchen.count}
-                  </span>
-                </div>
-                <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto text-xs">
-                  {dayDropBoxLogs.length === 0 ? (
-                    <div className="py-10 text-center text-slate-500">
-                      {language === 'am'
-                        ? 'ለተመረጠው ቀን የተመዘገበ የድሮፕ ቦክስ ቆጠራ የለም።'
-                        : 'No physical Drop Box counts recorded for this date yet.'}
-                    </div>
-                  ) : (
-                    dayDropBoxLogs.map((entry) => (
-                      <div key={entry.id} className="p-4 flex items-start justify-between gap-3">
-                        <div className="space-y-0.5">
-                          <div className="font-bold text-slate-900">
-                            {entry.station} Box · Opened by {entry.openedBy || entry.createdBy}
-                          </div>
-                          <div className="font-mono text-slate-600">
-                            {formatDenominationSummary(entry.denominations ?? [])}
-                          </div>
-                          {entry.notes && <div className="text-slate-500">{entry.notes}</div>}
-                        </div>
-                        <div className="font-mono font-bold text-[#2E5A3D] tabular-nums shrink-0">
-                          {formatETB(entry.collectedCash ?? entry.expectedCash ?? 0)}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {auditSubView === 'exceptions' && (
-            <div className="space-y-4 no-print">
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <form
-                  onSubmit={handleSaveException}
-                  className="bg-white border border-amber-200 rounded-xl p-5 space-y-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] text-xs"
-                >
-                  <div className="flex items-center gap-2.5 pb-2.5 border-b border-amber-100">
-                    <FileWarning className="w-5 h-5 text-[#D97706]" />
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {language === 'am' ? 'የቦኖ ልዩነት መመዝገቢያ' : 'Bono Exception Logger'}
-                    </h3>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Exception Type</label>
-                      <select
-                        value={excType}
-                        onChange={(e) => setExcType(e.target.value as BonoExceptionType)}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                      >
-                        {EXCEPTION_TYPES.map((et) => (
-                          <option key={et} value={et}>
-                            {et}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Station</label>
-                      <select
-                        value={excStation}
-                        onChange={(e) => setExcStation(e.target.value as '' | BonoStation)}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                      >
-                        <option value="">All / Unspecified</option>
-                        {DROPBOX_STATIONS.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Waiter / Staff</label>
-                      <select
-                        value={excWaiterId}
-                        onChange={(e) => setExcWaiterId(e.target.value)}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                      >
-                        <option value="">No specific waiter</option>
-                        {waiterOptions.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {language === 'am' ? w.amharicName || w.name : w.badgeLabel}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Variance (ETB)</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={excAmount}
-                        onChange={(e) => setExcAmount(e.target.value)}
-                        placeholder="0.00"
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono tabular-nums"
-                      />
-                    </div>
-                  </div>
-
-                  <input
-                    type="text"
-                    required
-                    value={excNotes}
-                    onChange={(e) => setExcNotes(e.target.value)}
-                    placeholder="Explain incident, table #, or bono serial variance..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-
-                  <button
-                    type="submit"
-                    disabled={busyKey !== null}
-                    className="w-full py-2.5 bg-[#D97706] hover:bg-amber-700 disabled:opacity-50 text-white font-bold rounded-xl cursor-pointer transition-colors"
-                  >
-                    {language === 'am' ? 'ልዩነቱን መዝግብ' : 'Log Bono Exception'}
-                  </button>
-                </form>
-
-                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                  <div className="px-5 py-3.5 border-b border-slate-200 bg-amber-50/70">
-                    <span className="text-sm font-bold text-slate-900">
-                      {language === 'am' ? 'የተመዘገቡ የቦኖ ልዩነቶች' : 'Logged Bono Exceptions'}
-                    </span>
-                  </div>
-                  <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto text-xs">
-                    {bonoExceptions.length === 0 ? (
-                      <div className="py-10 text-center text-slate-500">
-                        {language === 'am' ? 'ምንም የተመዘገበ ልዩነት የለም።' : 'No bono exceptions flagged.'}
-                      </div>
-                    ) : (
-                      bonoExceptions.map((ex) => (
-                        <div key={ex.id} className="p-4 flex items-start justify-between gap-3">
-                          <div className="space-y-0.5">
-                            <div className="font-bold text-rose-700">
-                              {ex.exceptionType ?? 'Exception'}
-                              {ex.station ? ` · ${ex.station}` : ''}
-                              {ex.waiterName ? ` · ${ex.waiterName}` : ''}
-                            </div>
-                            <div className="text-slate-700">{ex.notes}</div>
-                            <div className="text-[11px] text-slate-500">
-                              {formatDisplayDate(ex.date, calendarMode, language)} · {ex.createdBy}
-                            </div>
-                          </div>
-                          <div className="font-mono font-bold text-rose-700 tabular-nums shrink-0">
-                            {formatETB(ex.expectedCash ?? 0)}
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-white border border-amber-200 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                <div className="px-5 py-3.5 border-b border-amber-100 bg-amber-50/70 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-[#D97706]" />
-                    <span className="text-sm font-bold text-slate-900">
-                      {language === 'am'
-                        ? 'ከፍተኛ ዋጋ ያላቸው የቦኖ እንቅስቃሴዎች (>= 200 ብር)'
-                        : 'High-Value Bono Alerts (>= 200 ETB)'}
-                    </span>
-                  </div>
-                  <TableExportBar
-                    onExportCsv={() =>
-                      exportToCSV(
-                        `high-value-bono-alerts-${auditDate}`,
-                        ['Date', 'Event Type', 'Waiter / Cashier', 'Denominations', 'Expected (ETB)', 'Collected (ETB)', 'Recorded By'],
-                        highValueAlerts.map((e) => [
-                          e.date,
-                          e.eventType,
-                          e.waiterName || e.cashierName || '-',
-                          formatDenominationSummary(e.denominations ?? []),
-                          e.expectedCash ?? 0,
-                          e.collectedCash ?? 0,
-                          e.createdBy,
-                        ])
-                      )
-                    }
-                  />
-                </div>
-                {highValueAlerts.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-500">
-                    {language === 'am'
-                      ? 'ምንም ከፍተኛ ዋጋ ያለው እንቅስቃሴ የለም።'
-                      : 'No high-value (>= 200 ETB) bono issuances or settlements logged yet.'}
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto text-xs">
-                    {highValueAlerts.slice(0, 50).map((entry) => (
-                      <div key={entry.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                        <div>
-                          <div className="font-bold text-slate-900">
-                            {entry.eventType} · {entry.waiterName || entry.cashierName}
-                          </div>
-                          <div className="text-slate-600 font-mono">
-                            {formatDisplayDate(entry.date, calendarMode, language)} ·{' '}
-                            {formatDenominationSummary(entry.denominations ?? [])}
-                          </div>
-                        </div>
-                        <div className="font-mono font-bold text-[#D97706] tabular-nums shrink-0">
-                          {formatETB(entry.collectedCash ?? entry.expectedCash ?? 0)}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -2137,8 +1644,8 @@ export const OwnerManagerModule: React.FC = () => {
                 <TableExportBar
                   onExportCsv={() =>
                     exportToCSV(
-                      'owner-bonos-and-voids',
-                      ['Date', 'Bono #', 'Stream', 'Item', 'Qty', 'Total (ETB)', 'Status', 'Void Reason', 'Voided By', 'Recorded By'],
+                      'owner-cash-orders-and-voids',
+                      ['Date', 'Order #', 'Stream', 'Item', 'Qty', 'Total (ETB)', 'Status', 'Void Reason', 'Voided By', 'Recorded By'],
                       unifiedAuditBonos.map((b) => [
                         b.date,
                         b.bonoNumber,
@@ -2160,7 +1667,7 @@ export const OwnerManagerModule: React.FC = () => {
                   <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
                     <tr>
                       <th className="py-2.5 px-4">Date</th>
-                      <th className="py-2.5 px-4">Bono # & Stream</th>
+                      <th className="py-2.5 px-4">Order # & Stream</th>
                       <th className="py-2.5 px-4">Item</th>
                       <th className="py-2.5 px-4 text-right">Qty</th>
                       <th className="py-2.5 px-4 text-right">Amount (ETB)</th>
@@ -2931,8 +2438,8 @@ export const OwnerManagerModule: React.FC = () => {
                   </option>
                   <option value="bonos">
                     {language === 'am'
-                      ? 'ባር፣ ኪችን፣ ስጋ ቤት እና ጀበና ቡና ቦኖዎች + ስረዛ'
-                      : '4-Stream Bonos & Voids'}
+                      ? 'ባር፣ ኪችን፣ ስጋ ቤት እና ጀበና ቡና ትዕዛዞች + ስረዛ'
+                      : '4-Stream Cash Orders & Voids'}
                   </option>
                   <option value="store">
                     {language === 'am'
@@ -3013,13 +2520,13 @@ export const OwnerManagerModule: React.FC = () => {
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {language === 'am' ? 'የ4ቱ ክፍሎች ቦኖ ሽያጭ' : '4-Stream Bonos Total'}
+                {language === 'am' ? 'የ4ቱ ክፍሎች ካሽ ሽያጭ' : '4-Stream Cash Sales'}
               </div>
               <div className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-950">
                 {formatETB(completeReportData.totalBonoValue)}
               </div>
               <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                {completeReportData.totalBonoCount} {language === 'am' ? 'ቦኖ' : 'bonos'} ·{' '}
+                {completeReportData.totalBonoCount} {language === 'am' ? 'ትዕዛዝ' : 'orders'} ·{' '}
                 <span className={completeReportData.voidedCount > 0 ? 'text-rose-700 font-semibold' : ''}>
                   {completeReportData.voidedCount} {language === 'am' ? 'የተሰረዙ' : 'voids'}
                 </span>
@@ -3157,8 +2664,8 @@ export const OwnerManagerModule: React.FC = () => {
                     <tr>
                       <td className="py-2.5 px-4 font-bold text-slate-900">
                         {language === 'am'
-                          ? 'ባር፣ ኪችን፣ ስጋ ቤት እና ጀበና ቡና ቦኖዎች'
-                          : '4-Stream Bonos (Bar, Kitchen, Butchery, Jebena)'}
+                          ? 'ባር፣ ኪችን፣ ስጋ ቤት እና ጀበና ቡና ትዕዛዞች'
+                          : '4-Stream Cash Sales (Bar, Kitchen, Butchery, Jebena)'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                         {completeReportData.totalBonoCount}
@@ -3484,20 +2991,20 @@ export const OwnerManagerModule: React.FC = () => {
                   </button>
                   <span className="text-sm font-bold text-slate-950">
                     {language === 'am'
-                      ? 'የባር፣ የኪችን፣ የስጋ ቤት እና የጀበና ቡና ቦኖዎች'
-                      : '4-Stream Bonos, Tickets & Voids'}{' '}
+                      ? 'የባር፣ የኪችን፣ የስጋ ቤት እና የጀበና ቡና ትዕዛዞች'
+                      : '4-Stream Cash Orders & Voids'}{' '}
                     ({completeReportData.periodBarSales.length + completeReportData.periodKitchenBonos.length})
                   </span>
                 </div>
                 <TableExportBar
                   onExportCsv={() =>
                     exportToCSV(
-                      `owner-bonos-${selectedPeriod}`,
-                      ['Date', 'Stream', 'Bono #', 'Item / Dish', 'Qty', 'Total (ETB)', 'Status', 'Void Reason'],
+                      `owner-cash-orders-${selectedPeriod}`,
+                      ['Date', 'Stream', 'Order #', 'Item / Dish', 'Qty', 'Total (ETB)', 'Status', 'Void Reason'],
                       [
                         ...completeReportData.periodBarSales.map((b) => [
                           b.date,
-                          'Bar Bono',
+                          'Bar Cash Order',
                           b.bonoNumber ?? b.id,
                           b.itemName,
                           b.quantity,
@@ -3508,10 +3015,10 @@ export const OwnerManagerModule: React.FC = () => {
                         ...completeReportData.periodKitchenBonos.map((k) => [
                           k.date,
                           k.ticketType === 'butchery_bono'
-                            ? 'Butchery Bono'
+                            ? 'Butchery Order'
                             : k.ticketType === 'jebena_buna'
                             ? 'Jebena Buna'
-                            : 'Kitchen Ticket',
+                            : 'Kitchen Order',
                           k.bonoNumber,
                           k.dishName,
                           k.quantity,
@@ -3530,7 +3037,7 @@ export const OwnerManagerModule: React.FC = () => {
                     <tr>
                       <th className="py-2.5 px-4">Date</th>
                       <th className="py-2.5 px-4">Stream</th>
-                      <th className="py-2.5 px-4">Bono #</th>
+                      <th className="py-2.5 px-4">Order #</th>
                       <th className="py-2.5 px-4">Item / Dish</th>
                       <th className="py-2.5 px-4 text-right">Qty</th>
                       <th className="py-2.5 px-4 text-right">Total (ETB)</th>
@@ -3543,8 +3050,8 @@ export const OwnerManagerModule: React.FC = () => {
                       <tr>
                         <td colSpan={7} className="py-6 text-center text-slate-500">
                           {language === 'am'
-                            ? 'በዚህ ጊዜ ውስጥ የተመዘገበ ቦኖ የለም።'
-                            : 'No bonos or tickets recorded for this period.'}
+                            ? 'በዚህ ጊዜ ውስጥ የተመዘገበ ትዕዛዝ የለም።'
+                            : 'No cash orders recorded for this period.'}
                         </td>
                       </tr>
                     ) : (
@@ -3554,7 +3061,7 @@ export const OwnerManagerModule: React.FC = () => {
                             <td className="py-2.5 px-4 tabular-nums">
                               {formatDisplayDate(b.date, calendarMode, language)}
                             </td>
-                            <td className="py-2.5 px-4 font-semibold text-slate-700">Bar Bono</td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-700">Bar Cash Order</td>
                             <td className="py-2.5 px-4 font-mono">{b.bonoNumber ?? b.id}</td>
                             <td className="py-2.5 px-4 font-semibold text-slate-900">
                               {b.itemName}
@@ -3588,10 +3095,10 @@ export const OwnerManagerModule: React.FC = () => {
                             </td>
                             <td className="py-2.5 px-4 font-semibold text-slate-700">
                               {k.ticketType === 'butchery_bono'
-                                ? 'Butchery Bono'
+                                ? 'Butchery Order'
                                 : k.ticketType === 'jebena_buna'
                                 ? 'Jebena Buna'
-                                : 'Kitchen Ticket'}
+                                : 'Kitchen Order'}
                             </td>
                             <td className="py-2.5 px-4 font-mono">{k.bonoNumber}</td>
                             <td className="py-2.5 px-4 font-semibold text-slate-900">
@@ -4516,7 +4023,7 @@ export const OwnerManagerModule: React.FC = () => {
                               ['canRunPayroll', 'Run / Approve Payroll'],
                               ['canManageInventory', 'Manage Store Inventory'],
                               ['canManageMenu', 'Manage Menu & Availability'],
-                              ['canProcessPosPayment', 'Cashier Bono Settlement'],
+                              ['canProcessPosPayment', 'Cashier Settlement & Cash Dispatch'],
                               ['canRecordSales', 'Record Station Sales'],
                             ] as Array<[PermissionCapabilityKey, string]>
                           ).map(([capKey, capLabel]) => (

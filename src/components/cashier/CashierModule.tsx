@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useHotel } from '../../context/HotelContext';
 import { ExpenseCategory, IncomeCategory, PaymentMethod } from '../../types/hotel';
-import { computeWaiterBonoStockByDenom } from '../../utils/bonoUtils';
+import { computeWaiterHeldCashFloat } from '../../utils/bonoUtils';
 import { formatDisplayDate, formatETB, getTodayISO } from '../../utils/ethiopianCalendar';
 import { exportToCSV } from '../../utils/exportUtils';
 import {
@@ -147,16 +147,6 @@ export const CashierModule: React.FC = () => {
     [activeUser.id, activeUser.role, hasDedicatedDefaultCashierUser]
   );
 
-  const pendingAllocationsCount = useMemo(
-    () =>
-      (db.bonoHandoverEntries ?? []).filter(
-        (entry) =>
-          entry.eventType === 'allocation' &&
-          entry.status === 'Pending Cashier Acceptance' &&
-          isMyCashierEntry(entry.cashierId)
-      ).length,
-    [db.bonoHandoverEntries, isMyCashierEntry]
-  );
   const pendingBarHandovers = useMemo(
     () =>
       (db.bonoHandoverEntries ?? []).filter(
@@ -165,7 +155,7 @@ export const CashierModule: React.FC = () => {
           entry.status === 'PENDING_CASHIER_AUTH' &&
           isMyCashierEntry(entry.cashierId)
       ),
-    [db.bonoHandoverEntries, isMyCashierEntry, todayISO]
+    [db.bonoHandoverEntries, isMyCashierEntry]
   );
   const authorizedBarHandoverBalance = useMemo(() => {
     const authorized = (db.bonoHandoverEntries ?? []).filter(
@@ -235,6 +225,18 @@ export const CashierModule: React.FC = () => {
     [unifiedBonos]
   );
 
+  const hasLegacyPendingBarSales = useMemo(
+    () =>
+      unifiedBonos.some(
+        (b) =>
+          b.kind === 'bar' &&
+          !b.voided &&
+          b.cashierStatus !== 'Synced with Cashier' &&
+          b.cashierStatus !== 'Voided'
+      ),
+    [unifiedBonos]
+  );
+
   const visibleBonos = useMemo(() => {
     const pending = unifiedBonos.filter(
       (b) => !b.voided && b.cashierStatus !== 'Synced with Cashier' && b.cashierStatus !== 'Voided'
@@ -254,9 +256,9 @@ export const CashierModule: React.FC = () => {
   const openGateStatus = useMemo(() => {
     const activeWaiters = resolveActiveWaiters(db.employees, db.users);
     const entries = db.bonoHandoverEntries ?? [];
-    const scopeCashierMatcher = activeUser.role === 'cashier' ? isMyCashierEntry : '';
+    const scopeCashierMatcher = activeUser.role === 'cashier' ? isMyCashierEntry : () => true;
     const unsettledWaiters = activeWaiters.filter(
-      (w) => computeWaiterBonoStockByDenom(entries, scopeCashierMatcher, w.id).size > 0
+      (w) => computeWaiterHeldCashFloat(entries, scopeCashierMatcher, w.id) > 0
     );
     const unconfirmedCarryovers = entries.filter(
       (e) => e.eventType === 'shift_rollover' && e.carryover !== false && !e.carryoverAccepted
@@ -275,9 +277,7 @@ export const CashierModule: React.FC = () => {
       (entry) =>
         entry.date === todayISO &&
         (!scopeCashierMatcher || scopeCashierMatcher(entry.cashierId)) &&
-        (entry.eventType === 'settlement' ||
-          entry.eventType === 'replenish_cash' ||
-          entry.eventType === 'replenish_transfer_credit') &&
+        (entry.eventType === 'replenish_cash' || entry.eventType === 'replenish_transfer_credit') &&
         Boolean(entry.transactionId)
     );
     const transactionsById = new Map(db.transactions.map((transaction) => [transaction.id, transaction]));
@@ -301,39 +301,69 @@ export const CashierModule: React.FC = () => {
     const pendingWaiterReferenceIds = new Set(
       pendingWaiterReferenceEntries.map((entry) => entry.transactionId)
     );
-    const approvedWaiterTransactionIds = new Set(
-      approvedWaiterEntries
-        .filter((entry) => !pendingWaiterReferenceIds.has(entry.transactionId))
-        .map((entry) => entry.transactionId as string)
-    );
-    const waiterTransactions = db.transactions.filter(
-      (transaction) => approvedWaiterTransactionIds.has(transaction.id)
+    const approvedRevenueTransactions = db.transactions.filter(
+      (transaction) =>
+        transaction.date === todayISO &&
+        transaction.type === 'income' &&
+        transaction.status === 'Approved' &&
+        !pendingWaiterReferenceIds.has(transaction.id)
     );
     const pendingWaiterReferenceValue = pendingWaiterReferenceEntries.reduce(
       (sum, entry) => sum + (transactionsById.get(entry.transactionId ?? '')?.amount ?? 0),
       0
     );
-    const collected = waiterTransactions.reduce((sum, transaction) => sum + transaction.amount, 0);
-    const collectedCash = waiterTransactions
-      .filter((transaction) => transaction.paymentMethod === 'Cash' && !transaction.isCredit)
+    const collected = approvedRevenueTransactions.reduce(
+      (sum, transaction) => sum + transaction.amount,
+      0
+    );
+    const collectedCash = approvedRevenueTransactions
+      .filter(
+        (transaction) =>
+          transaction.paymentMethod === 'Cash' && (!transaction.isCredit || transaction.creditSettled)
+      )
       .reduce((sum, transaction) => sum + transaction.amount, 0);
-    const collectedDigital = waiterTransactions
-      .filter((transaction) => transaction.paymentMethod !== 'Cash' && !transaction.isCredit)
+    const collectedDigital = approvedRevenueTransactions
+      .filter(
+        (transaction) =>
+          transaction.paymentMethod !== 'Cash' && (!transaction.isCredit || transaction.creditSettled)
+      )
       .reduce((sum, transaction) => sum + transaction.amount, 0);
-    const collectedCredit = waiterTransactions
-      .filter((transaction) => transaction.isCredit)
+    const collectedCredit = approvedRevenueTransactions
+      .filter((transaction) => transaction.isCredit && !transaction.creditSettled)
       .reduce((sum, transaction) => sum + transaction.amount, 0);
 
     const activeBarToday = db.barSales.filter(
       (sale) => sale.date === todayISO && !sale.voided && sale.cashierStatus !== 'Voided'
     );
-    const barReported = activeBarToday
+    const legacyBarReported = activeBarToday
       .filter((sale) => sale.cashierStatus === 'Synced with Cashier')
       .reduce((sum, sale) => sum + sale.totalAmount, 0);
     const barPendingRows = activeBarToday.filter(
       (sale) => sale.cashierStatus !== 'Synced with Cashier'
     );
-    const barPendingValue = barPendingRows.reduce((sum, sale) => sum + sale.totalAmount, 0);
+    const legacyBarPendingValue = barPendingRows.reduce((sum, sale) => sum + sale.totalAmount, 0);
+
+    const aggregateBarHandoversToday = entries.filter(
+      (entry) =>
+        entry.eventType === 'bar_handover' &&
+        entry.date === todayISO &&
+        !(Array.isArray(entry.sourceSaleIds) && entry.sourceSaleIds.length > 0) &&
+        (!scopeCashierMatcher || scopeCashierMatcher(entry.cashierId))
+    );
+    const aggregateBarReported = aggregateBarHandoversToday
+      .filter((entry) => entry.status === 'AUTHORIZED')
+      .reduce((sum, entry) => sum + (entry.collectedCash ?? entry.bonoValue ?? 0), 0);
+    const aggregateBarPendingRows = aggregateBarHandoversToday.filter(
+      (entry) => entry.status === 'PENDING_CASHIER_AUTH'
+    );
+    const aggregateBarPendingValue = aggregateBarPendingRows.reduce(
+      (sum, entry) => sum + (entry.collectedCash ?? entry.bonoValue ?? 0),
+      0
+    );
+
+    const barReported = legacyBarReported + aggregateBarReported;
+    const barPendingCount = barPendingRows.length + aggregateBarPendingRows.length;
+    const barPendingValue = legacyBarPendingValue + aggregateBarPendingValue;
 
     const activeKitchenToday = db.kitchenBonos.filter(
       (bono) => bono.date === todayISO && !bono.voided && bono.cashierStatus !== 'Voided'
@@ -361,20 +391,12 @@ export const CashierModule: React.FC = () => {
     const kitchenPendingValue = kitchenOnlyPendingValue + jebenaPendingValue;
 
     const activeWaiters = resolveActiveWaiters(db.employees, db.users);
-    const openFloats = activeWaiters.reduce((total, waiter) => {
-      const stock = computeWaiterBonoStockByDenom(
-        entries,
-        scopeCashierMatcher ?? '',
-        waiter.id
-      );
-      return (
+    const openFloats = activeWaiters.reduce(
+      (total, waiter) =>
         total +
-        Array.from(stock.entries()).reduce(
-          (value, [denomination, quantity]) => value + denomination * quantity,
-          0
-        )
-      );
-    }, 0);
+        computeWaiterHeldCashFloat(entries, scopeCashierMatcher ?? (() => true), waiter.id),
+      0
+    );
     const unsettledBills = db.bills.filter(
       (bill) => bill.status === 'Open' || bill.status === 'Bill Requested'
     );
@@ -386,7 +408,7 @@ export const CashierModule: React.FC = () => {
       collectedDigital,
       collectedCredit,
       barReported,
-      barPendingCount: barPendingRows.length,
+      barPendingCount,
       barPendingValue,
       kitchenReported,
       kitchenOnlyReported,
@@ -402,7 +424,7 @@ export const CashierModule: React.FC = () => {
       openFloats,
       unsettledBillCount: unsettledBills.length,
       unsettledBillValue: unsettledBills.reduce((sum, bill) => sum + bill.totalAmount, 0),
-      pendingBonoCount: barPendingRows.length + pendingKitchenRows.length,
+      pendingBonoCount: barPendingCount + pendingKitchenRows.length,
       pendingBonoValue: barPendingValue + kitchenPendingValue,
     };
   }, [
@@ -432,32 +454,21 @@ export const CashierModule: React.FC = () => {
     [entryMode, expRef, expMethod, db.transactions, db.bonoHandoverEntries]
   );
 
-  const pendingCarryoversCount = useMemo(
-    () =>
-      (db.bonoHandoverEntries ?? []).filter(
-        (entry) =>
-          entry.eventType === 'shift_rollover' &&
-          entry.carryover !== false &&
-          !entry.carryoverAccepted
-      ).length,
-    [db.bonoHandoverEntries]
-  );
-
   useEffect(() => {
     registerHeaderTasks(
       'cashier',
       [
         {
           id: 'accept_bono',
-          label: language === 'am' ? 'መነሻ ቦኖ እና ጥሬ ምትክ' : 'Float & Cash Swap',
+          label: language === 'am' ? 'የካሸር መነሻ እና የአስተናጋጅ ካሽ' : 'Starting Cash & Waiter Float',
         },
         {
           id: 'tickets_sync',
-          label: language === 'am' ? '4-ክፍል ቲኬት ማተሳሰብ' : '4-Stream Tickets',
+          label: language === 'am' ? 'የባር ካሽ ርክክብ እና ትዕዛዞች' : 'Bar Cash & Station Orders',
         },
         {
           id: 'waiter_float',
-          label: language === 'am' ? 'መዝጊያ እና ካሪኦቨር' : 'Settle & Rollover',
+          label: language === 'am' ? 'የአስተናጋጅ ካሽ መዝጊያ' : 'Settle & Rollover Cash',
         },
         {
           id: 'transfer_credit',
@@ -492,9 +503,19 @@ export const CashierModule: React.FC = () => {
     const totalExpense = todayTx
       .filter((t) => t.type === 'expense')
       .reduce((s, t) => s + t.amount, 0);
-    const barTotal = db.barSales
+    const legacyBarTotal = db.barSales
       .filter((b) => b.date === todayISO && !b.voided && b.cashierStatus !== 'Voided')
       .reduce((s, b) => s + b.totalAmount, 0);
+    const aggregateBarTotal = (db.bonoHandoverEntries ?? [])
+      .filter(
+        (e) =>
+          e.eventType === 'bar_handover' &&
+          e.date === todayISO &&
+          (e.status === 'AUTHORIZED' || e.status === 'PENDING_CASHIER_AUTH') &&
+          !(Array.isArray(e.sourceSaleIds) && e.sourceSaleIds.length > 0)
+      )
+      .reduce((s, e) => s + (e.collectedCash ?? e.bonoValue ?? 0), 0);
+    const barTotal = legacyBarTotal + aggregateBarTotal;
 
     return {
       totalIncome,
@@ -505,13 +526,13 @@ export const CashierModule: React.FC = () => {
       barTotal,
       todayTx,
     };
-  }, [db.transactions, db.barSales, todayISO]);
+  }, [db.transactions, db.barSales, db.bonoHandoverEntries, todayISO]);
 
   const formatStreamLabel = (stream: UnifiedBonoRow['stream']) => {
-    if (stream === 'bar_bono') return language === 'am' ? 'ባር ቦኖ' : 'Bar Bono';
-    if (stream === 'butchery_bono') return language === 'am' ? 'ስጋ ቤት ቦኖ' : 'Butchery Bono';
+    if (stream === 'bar_bono') return language === 'am' ? 'የባር ካሽ ትዕዛዝ' : 'Bar Cash Order';
+    if (stream === 'butchery_bono') return language === 'am' ? 'የስጋ ቤት ትዕዛዝ' : 'Butchery Order';
     if (stream === 'jebena_buna') return language === 'am' ? 'የጀበና ቡና' : 'Jebena Buna';
-    return language === 'am' ? 'ኪችን ቲኬት' : 'Kitchen Ticket';
+    return language === 'am' ? 'የኪችን ትዕዛዝ' : 'Kitchen Order';
   };
 
   const handleConfirmSync = (bono: UnifiedBonoRow) => {
@@ -713,8 +734,8 @@ export const CashierModule: React.FC = () => {
             ok: false,
             text:
               language === 'am'
-                ? 'ያልተዘጉ ቦኖዎች ወይም ካሪኦቨሮች ስላሉ ቀኑን ለመዝጋት የባለቤት / ሥራ አስኪያጅ ማረጋገጫ እና ምክንያት ያስፈልጋል።'
-                : 'Open-Bono Shift Close Gate: settle all waiter floats and confirm carryovers first, or provide an Owner / Manager override reason.',
+                ? 'ያልተዘጋ የአስተናጋጅ መነሻ ካሽ ወይም ካሪኦቨር ስላለ ቀኑን ለመዝጋት የባለቤት / ሥራ አስኪያጅ ማረጋገጫ እና ምክንያት ያስፈልጋል።'
+                : 'Open Working Cash Gate: settle all waiter working cash and confirm carryovers first, or provide an Owner / Manager override reason.',
           });
           return;
         }
@@ -826,8 +847,8 @@ export const CashierModule: React.FC = () => {
               </h2>
               <p className="mt-1 text-xs text-slate-500">
                 {language === 'am'
-                  ? 'ከአስተናጋጆች የተሰበሰበው ገንዘብ ከባር እና ከኪችን/ጀበና ቡና የቦኖ ሪፖርቶች ጋር በግልፅ መስመር ይነፃፀራል። ያልተዘጉ ጠረጴዛዎች እና ፍሎቶች ከልዩነት ተለይተው ይታያሉ።'
-                  : 'Waiter collections are matched line-by-line against Bar and Kitchen/Jebena Buna bono reports. Pending tables, open floats, and awaiting syncs stay separated from discrepancies.'}
+                  ? 'የተሰበሰበው ካሽ/ዲጂታል ገንዘብ ከባር እና ከኪችን/ጀበና ቡና ትዕዛዞች ጋር በግልፅ መስመር ይነፃፀራል። የአስተናጋጅ መነሻ ካሽ ከልዩነት ተለይቶ ይታያል።'
+                  : 'Collected revenue is matched line-by-line against Bar Cash Handovers and Kitchen/Jebena Buna orders. Open waiter working cash floats stay separated.'}
               </p>
             </div>
             <span className="rounded-lg border border-emerald-200 bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-semibold text-[#2E5A3D]">
@@ -836,12 +857,12 @@ export const CashierModule: React.FC = () => {
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
-            {/* Line 1: Collected Money from Waiters */}
+            {/* Line 1: Collected Revenue */}
             <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
               <p className="text-xs font-bold leading-5 text-slate-800">
                 {language === 'am'
-                  ? 'ከአስተናጋጆች የተሰበሰበ ገንዘብ (ጥሬ + የተረጋገጠ ባንክ/ቴሌብር + የተፈቀደ የዱቤ ቫውቸር)'
-                  : 'Collected Money from Waiters (Cash + Verified Bank/Telebirr Ref + Approved Credit Vouchers)'}
+                  ? 'የተሰበሰበ ዕለታዊ ገቢ (ጥሬ ካሽ + ባንክ/ቴሌብር + የተፈቀደ ዱቤ)'
+                  : 'Collected Daily Revenue (Cash + Verified Bank/Telebirr + Approved Credit)'}
               </p>
               <p className="mt-1.5 font-mono text-xl font-bold tabular-nums text-[#2E5A3D]">
                 {formatETB(reconciliation.collected)}
@@ -859,19 +880,19 @@ export const CashierModule: React.FC = () => {
               </p>
             </div>
 
-            {/* Line 2: Bar Bono Value Reported */}
+            {/* Line 2: Bar Cash Sales Reported */}
             <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
               <p className="text-xs font-bold leading-5 text-amber-950">
                 {language === 'am'
-                  ? 'የባር ቦኖ የተዘገበ ዋጋ (ከባር መደርደሪያ የተቀነሰ)'
-                  : 'Bar Bono Value Reported (Deduction from Bar Shelf)'}
+                  ? 'የባር ካሽ ሽያጭ (ከባር መደርደሪያ የተቀነሰ እና የተረከበ)'
+                  : 'Bar Cash Sales Authorized (Bar Shelf Deduction)'}
               </p>
               <p className="mt-1.5 font-mono text-xl font-bold tabular-nums text-[#D97706]">
                 {formatETB(reconciliation.barReported)}
               </p>
               <p className="mt-1.5 text-[11px] leading-4 text-slate-600 tabular-nums">
                 {language === 'am'
-                  ? `ከካሸር ጋር የተናበበ ሽያጭ (ከባር መደርደሪያ ብቻ የተቀነሰ)${
+                  ? `ከካሸር ጋር የተናበበ ሽያጭ (ከባር መደርደሪያ የተቀነሰ)${
                       reconciliation.barPendingCount > 0
                         ? ` · ካሸር ማረጋገጫ የሚጠብቅ: ${reconciliation.barPendingCount} (${formatETB(
                             reconciliation.barPendingValue,
@@ -879,9 +900,9 @@ export const CashierModule: React.FC = () => {
                           )})`
                         : ''
                     }`
-                  : `Synced Bar bono sales (Bar shelf deduction only)${
+                  : `Authorized Bar cash sales (Bar shelf deduction)${
                       reconciliation.barPendingCount > 0
-                        ? ` · Pending Cashier sync: ${reconciliation.barPendingCount} (${formatETB(
+                        ? ` · Pending Cashier accept: ${reconciliation.barPendingCount} (${formatETB(
                             reconciliation.barPendingValue,
                             false
                           )})`
@@ -890,12 +911,12 @@ export const CashierModule: React.FC = () => {
               </p>
             </div>
 
-            {/* Line 3: Kitchen & Jebena Buna Bono Value Reported */}
+            {/* Line 3: Kitchen & Jebena Buna Orders Reported */}
             <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4">
               <p className="text-xs font-bold leading-5 text-amber-950">
                 {language === 'am'
-                  ? 'የኪችን እና የጀበና ቡና ቦኖ የተዘገበ ዋጋ'
-                  : 'Kitchen & Jebena Buna Bono Value Reported'}
+                  ? 'የኪችን፣ ስጋ ቤት እና የጀበና ቡና ትዕዛዞች'
+                  : 'Kitchen, Butchery & Jebena Buna Orders Reported'}
               </p>
               <p className="mt-1.5 font-mono text-xl font-bold tabular-nums text-[#D97706]">
                 {formatETB(reconciliation.kitchenReported)}
@@ -927,18 +948,18 @@ export const CashierModule: React.FC = () => {
               </p>
             </div>
 
-            {/* Line 4: Open / Pending Waiter Floats & Unsettled Table Orders */}
+            {/* Line 4: Open Waiter Working Cash & Unsettled Table Orders */}
             <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
               <p className="text-xs font-bold leading-5 text-slate-800">
                 {language === 'am'
-                  ? 'ክፍት / ያልተዘጉ የአስተናጋጅ ፍሎቶች እና ያልተከፈሉ የጠረጴዛ ትዕዛዞች'
-                  : 'Open / Pending Waiter Floats & Unsettled Table Orders'}
+                  ? 'ክፍት የአስተናጋጅ መስሪያ ካሽ እና ያልተከፈሉ የጠረጴዛ ትዕዛዞች'
+                  : 'Open Waiter Working Cash & Unsettled Table Orders'}
               </p>
               <div className="mt-2 flex items-center justify-between gap-3 text-xs">
                 <span className="text-slate-600">
                   {language === 'am'
-                    ? `ያልተዘጉ የአስተናጋጅ ፍሎቶች (${reconciliation.openWaiterCount})`
-                    : `Open waiter floats (${reconciliation.openWaiterCount})`}
+                    ? `በአስተናጋጆች እጅ ያለ መነሻ ካሽ (${reconciliation.openWaiterCount})`
+                    : `Open waiter working cash (${reconciliation.openWaiterCount})`}
                 </span>
                 <span className="font-mono font-bold tabular-nums text-slate-900">
                   {formatETB(reconciliation.openFloats)}
@@ -976,27 +997,27 @@ export const CashierModule: React.FC = () => {
                 <span>
                   {Math.abs(reconciliation.variance) < 0.01
                     ? language === 'am'
-                      ? 'ተጣጥሟል፡ ከአስተናጋጆች የተሰበሰበው ከባር + ከኪችን/ጀበና ቡና ቦኖዎች ጋር እኩል ነው'
-                      : 'Matched: Waiter collections equal reported Bar + Kitchen/Jebena Buna bonos'
+                      ? 'ተጣጥሟል፡ የተሰበሰበው ገቢ ከባር + ከኪችን/ጀበና ቡና ሽያጮች ጋር እኩል ነው'
+                      : 'Matched: Collected revenue equals reported Bar + Kitchen/Jebena Buna sales'
                     : language === 'am'
-                    ? `ልዩነት፡ ${formatETB(reconciliation.variance)} (የተሰበሰበ − የተዘገቡ ቦኖዎች)`
-                    : `Variance: ${formatETB(reconciliation.variance)} (Waiter collections − Reported bonos)`}
+                    ? `ልዩነት፡ ${formatETB(reconciliation.variance)} (የተሰበሰበ − የተዘገበ ሽያጭ)`
+                    : `Variance: ${formatETB(reconciliation.variance)} (Collected − Reported sales)`}
                 </span>
               </div>
               <p className="text-[11px] opacity-85 tabular-nums">
                 {language === 'am'
-                  ? `ካሸር ማረጋገጫ የሚጠብቁ ቦኖዎች: ${reconciliation.pendingBonoCount} (${formatETB(
+                  ? `ካሸር ማረጋገጫ የሚጠብቁ ትዕዛዞች: ${reconciliation.pendingBonoCount} (${formatETB(
                       reconciliation.pendingBonoValue,
                       false
                     )}) · ማጣቀሻ ቁጥር የሌላቸው ትራንስፈሮች: ${reconciliation.pendingWaiterReferenceCount} (${formatETB(
                       reconciliation.pendingWaiterReferenceValue,
                       false
-                    )})። ክፍት ፍሎቶች እና ያልተከፈሉ ጠረጴዛዎች ከልዩነት ተለይተው ይታያሉ።`
-                  : `${reconciliation.pendingBonoCount} bono submission(s) pending Cashier sync (${formatETB(
+                    )})። የአስተናጋጅ መነሻ ካሽ ከልዩነት ተለይቶ ይታያል።`
+                  : `${reconciliation.pendingBonoCount} station order(s) pending Cashier sync (${formatETB(
                       reconciliation.pendingBonoValue
                     )}) · ${reconciliation.pendingWaiterReferenceCount} unreferenced waiter transfer(s) (${formatETB(
                       reconciliation.pendingWaiterReferenceValue
-                    )}) excluded from collections. Open floats and table orders are separated above.`}
+                    )}) excluded from collections.`}
               </p>
             </div>
             <span className="font-mono text-sm font-bold tabular-nums shrink-0">
@@ -1009,9 +1030,9 @@ export const CashierModule: React.FC = () => {
             <div className="flex flex-wrap gap-2 pt-1 border-t border-slate-100 no-print">
               {(
                 [
-                  { id: 'accept_bono', label: language === 'am' ? 'መነሻ ቦኖ እና ጥሬ ምትክ' : 'Float & Cash Swap' },
-                  { id: 'tickets_sync', label: language === 'am' ? '4-ክፍል ቲኬት ማተሳሰብ' : '4-Stream Tickets' },
-                  { id: 'waiter_float', label: language === 'am' ? 'መዝጊያ እና ካሪኦቨር' : 'Settle & Rollover' },
+                  { id: 'accept_bono', label: language === 'am' ? 'የካሸር መነሻ እና የአስተናጋጅ ካሽ' : 'Starting Cash & Waiter Float' },
+                  { id: 'tickets_sync', label: language === 'am' ? 'የባር ካሽ ርክክብ እና ትዕዛዞች' : 'Bar Cash & Station Orders' },
+                  { id: 'waiter_float', label: language === 'am' ? 'የአስተናጋጅ ካሽ መዝጊያ' : 'Settle & Rollover Cash' },
                   { id: 'transfer_credit', label: language === 'am' ? 'ትራንስፈር እና ዱቤ' : 'Transfers & Credit' },
                   { id: 'handover', label: language === 'am' ? 'ወደ ፋይናንስ ርክክብ' : 'Finance Handover' },
                 ] as const
@@ -1041,8 +1062,8 @@ export const CashierModule: React.FC = () => {
               <ChefHat className="w-5 h-5 text-[#D97706]" />
               <h2 className="text-base font-bold text-slate-900">
                 {language === 'am'
-                  ? 'የ4-ክፍል ቦኖ እና ቲኬት ማተሳሰብ'
-                  : '4-Stream Ticket & Bono Reconciliation'}
+                  ? 'የባር ካሽ ርክክብ እና የ4-ክፍል ትዕዛዞች'
+                  : 'Bar Cash Handovers & 4-Stream Station Orders'}
               </h2>
             </div>
           </div>
@@ -1051,10 +1072,10 @@ export const CashierModule: React.FC = () => {
             <section className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/60 p-4">
               <div className="flex flex-wrap justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  {language === 'am' ? 'ከባር የመጡ የርክክብ ጥያቄዎች' : 'Incoming Barman Shift Handovers'}
+                  {language === 'am' ? 'ከባር የመጡ የካሽ ርክክብ ጥያቄዎች' : 'Incoming Barman Cash Handovers'}
                 </h3>
                 <div className="text-xs font-bold text-emerald-800">
-                  {language === 'am' ? 'የተፈቀደ ቀሪ ቦኖ' : 'Authorized Bono balance'}:{' '}
+                  {language === 'am' ? 'ዛሬ የተረከበ የባር ካሽ' : 'Authorized Bar Cash Today'}:{' '}
                   {formatETB(authorizedBarHandoverBalance.amount)}
                 </div>
               </div>
@@ -1064,12 +1085,23 @@ export const CashierModule: React.FC = () => {
                     <div className="space-y-1 text-xs">
                       <div className="font-bold text-slate-900">
                         {entry.createdBy} · {formatETB(entry.collectedCash ?? 0)}{' '}
-                        {language === 'am' ? 'በእጅ የተቆጠረ ቦኖ' : 'counted Bono'}
+                        {language === 'am' ? 'የተቆጠረ ካሽ' : 'counted cash'}
                       </div>
                       <div className="text-slate-600">
-                        {language === 'am' ? 'የተጠበቀው ሽያጭ' : 'Expected sales'}:{' '}
-                        {formatETB(entry.expectedCash ?? 0)} · {entry.bonoQuantity}{' '}
-                        {language === 'am' ? 'ቦኖ' : 'Bonos'}
+                        {Array.isArray(entry.sourceSaleIds) && entry.sourceSaleIds.length > 0 ? (
+                          <>
+                            {language === 'am' ? 'የተጠበቀው ሽያጭ' : 'Expected sales'}:{' '}
+                            {formatETB(entry.expectedCash ?? 0)} · {entry.bonoQuantity}{' '}
+                            {language === 'am' ? 'ትዕዛዞች' : 'orders'}
+                          </>
+                        ) : (
+                          <span>
+                            {entry.notes ||
+                              (language === 'am'
+                                ? 'በዕለቱ የተሸጠ መጠጥ'
+                                : 'Daily Bar Drinks Sales Cash')}
+                          </span>
+                        )}
                       </div>
                       <div className="text-slate-600">{entry.date}</div>
                       <div className="text-slate-500">
@@ -1083,7 +1115,7 @@ export const CashierModule: React.FC = () => {
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#4D7C5B] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#3B6448] disabled:opacity-50 cursor-pointer"
                     >
                       <CheckCircle2 className="h-4 w-4" />
-                      {language === 'am' ? 'ፍቀድ / ተቀበል' : 'Authorize / Receive'}
+                      {language === 'am' ? 'ካሽ ተቀበል / አጽድቅ' : 'Approve & Receive Cash'}
                     </button>
                   </div>
                   {entry.stockDeductions && entry.stockDeductions.length > 0 && (
@@ -1113,9 +1145,11 @@ export const CashierModule: React.FC = () => {
             {(
               [
                 { id: 'all_pending', en: 'All Pending', am: 'ሁሉም የሚጠብቁ' },
-                { id: 'kitchen_ticket', en: 'Kitchen Tickets', am: 'ኪችን ቲኬት' },
-                { id: 'bar_bono', en: 'Bar Bonos', am: 'ባር ቦኖ' },
-                { id: 'butchery_bono', en: 'Butchery / Meat', am: 'ስጋ ቤት ቦኖ' },
+                { id: 'kitchen_ticket', en: 'Kitchen Orders', am: 'የኪችን ትዕዛዝ' },
+                ...(hasLegacyPendingBarSales
+                  ? ([{ id: 'bar_bono', en: 'Bar Cash Orders', am: 'የባር ካሽ ትዕዛዝ' }] as const)
+                  : []),
+                { id: 'butchery_bono', en: 'Butchery / Meat', am: 'የስጋ ቤት ትዕዛዝ' },
                 { id: 'jebena_buna', en: 'Jebena Buna', am: 'የጀበና ቡና' },
               ] as const
             ).map((tab) => (
@@ -1183,8 +1217,8 @@ export const CashierModule: React.FC = () => {
               <CheckCircle2 className="w-7 h-7 text-[#4D7C5B] mx-auto" />
               <p>
                 {language === 'am'
-                  ? 'በዚህ ክፍል የሚጠብቅ ቦኖ / ቲኬት የለም።'
-                  : 'All tickets and bonos in this stream are reconciled.'}
+                  ? 'በዚህ ክፍል የሚጠብቅ ትዕዛዝ የለም።'
+                  : 'All station orders in this stream are reconciled.'}
               </p>
             </div>
           ) : (
@@ -1206,10 +1240,10 @@ export const CashierModule: React.FC = () => {
                       {bono.kind === 'bar'
                         ? bono.handedOverToCashier
                           ? language === 'am'
-                            ? ' · በባር የተረከበ'
-                            : ' · Handed over by Bar'
+                            ? ' · ካሽ በባር ተልኳል'
+                            : ' · Cash submitted by Bar'
                           : language === 'am'
-                          ? ' · ባር ላይ ያለ'
+                          ? ' · ባር ላይ ያለ ካሽ'
                           : ' · Still held at Bar'
                         : ''}
                       {bono.isCredit ? ` · Credit (${bono.creditParty})` : ''}
@@ -1265,7 +1299,7 @@ export const CashierModule: React.FC = () => {
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-amber-50'
               }`}
             >
-              {language === 'am' ? 'ትራንስፈር / ቴሌብር / ዱቤ ቦኖ ምትክ' : 'Transfer / Credit Replenish'}
+              {language === 'am' ? 'ትራንስፈር / ቴሌብር / ዱቤ መሰብሰቢያ' : 'Transfer / Credit Collection'}
             </button>
             <button
               type="button"
@@ -1476,7 +1510,7 @@ export const CashierModule: React.FC = () => {
                           'Credit (ETB)',
                           'Expense (ETB)',
                           'Net Handover (ETB)',
-                          'Open Bonos Gate',
+                          'Open Waiter Cash Gate',
                           'Override By',
                           'Override Reason',
                           'Status',
@@ -1504,7 +1538,7 @@ export const CashierModule: React.FC = () => {
                 </div>
               </div>
 
-              {/* Open-Bono Shift Close Gate */}
+              {/* Open Working Cash Shift Close Gate */}
               {openGateStatus.totalOpen > 0 && (
                 <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/80 space-y-3 text-xs no-print">
                   <div className="flex items-start gap-2.5 text-rose-900">
@@ -1512,8 +1546,8 @@ export const CashierModule: React.FC = () => {
                     <div>
                       <p className="font-bold">
                         {language === 'am'
-                          ? `የፈረቃ መዝጊያ ቁጥጥር፡ ${openGateStatus.unsettledWaiters.length} አስተናጋጅ(ጆች) ያልተዘጋ ቦኖ አላቸው · ${openGateStatus.unconfirmedCarryovers.length} ያልተረጋገጠ ካሪኦቨር አለ`
-                          : `Open-Bono Shift Close Gate: ${openGateStatus.unsettledWaiters.length} waiter(s) still hold unsettled bonos · ${openGateStatus.unconfirmedCarryovers.length} unconfirmed carryover(s)`}
+                          ? `የፈረቃ መዝጊያ ቁጥጥር፡ ${openGateStatus.unsettledWaiters.length} አስተናጋጅ(ጆች) ያልተዘጋ መነሻ ካሽ አላቸው · ${openGateStatus.unconfirmedCarryovers.length} ያልተረጋገጠ ካሪኦቨር አለ`
+                          : `Open Working Cash Gate: ${openGateStatus.unsettledWaiters.length} waiter(s) still hold working cash · ${openGateStatus.unconfirmedCarryovers.length} unconfirmed carryover(s)`}
                       </p>
                       <p className="mt-0.5 text-rose-800">
                         {language === 'am'
@@ -1547,8 +1581,8 @@ export const CashierModule: React.FC = () => {
                       onChange={(e) => setOverrideReason(e.target.value)}
                       placeholder={
                         language === 'am'
-                          ? 'ክፍት ቦኖ እያለ ለመዝጋት ምክንያት (ግዴታ)'
-                          : 'Logged override reason (required while bonos remain open)'
+                          ? 'ያልተዘጋ ካሽ እያለ ለመዝጋት ምክንያት (ግዴታ)'
+                          : 'Logged override reason (required while working cash remains open)'
                       }
                       className="px-3 py-2 bg-white border border-rose-300 rounded-lg text-xs"
                     />
@@ -1769,7 +1803,7 @@ export const CashierModule: React.FC = () => {
                 <Ban className="w-5 h-5 text-rose-600" />
                 <h3 className="text-base font-bold text-slate-900">
                   {language === 'am'
-                    ? `ቦኖ መሰረዣ (${voidTarget.bonoNumber})`
+                    ? `ትዕዛዝ መሰረዣ (${voidTarget.bonoNumber})`
                     : `Void ${formatStreamLabel(voidTarget.stream)} (${voidTarget.bonoNumber})`}
                 </h3>
               </div>
@@ -1803,8 +1837,8 @@ export const CashierModule: React.FC = () => {
                   onChange={(e) => setVoidReason(e.target.value)}
                   placeholder={
                     language === 'am'
-                      ? 'ለምሳሌ፡ ደንበኛ ሰረዘ / የተሳሳተ ቦኖ...'
-                      : 'e.g., Customer cancelled or duplicate ticket'
+                      ? 'ለምሳሌ፡ ደንበኛ ሰረዘ / የተሳሳተ ትዕዛዝ...'
+                      : 'e.g., Customer cancelled or duplicate order'
                   }
                   className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm"
                 />
@@ -1822,7 +1856,7 @@ export const CashierModule: React.FC = () => {
                   disabled={Boolean(busyKey)}
                   className="px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-lg cursor-pointer disabled:opacity-50"
                 >
-                  {language === 'am' ? 'ቦኖውን ሰርዝ' : 'Confirm Void'}
+                  {language === 'am' ? 'ትዕዛዙን ሰርዝ' : 'Confirm Void'}
                 </button>
               </div>
             </form>

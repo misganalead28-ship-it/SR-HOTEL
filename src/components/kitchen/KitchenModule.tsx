@@ -35,7 +35,7 @@ const KITCHEN_CATEGORIES: Array<{ id: 'All' | MenuCategory; labelEn: string; lab
 ];
 
 const FLOW_PREFIX: Record<BonoTicketType, string> = {
-  kitchen_ticket: 'BN',
+  kitchen_ticket: 'KT',
   butchery_bono: 'BT',
   jebena_buna: 'JB',
 };
@@ -80,7 +80,7 @@ export const KitchenModule: React.FC = () => {
   const [flowSubView, setFlowSubView] = useState<'tickets' | 'availability' | 'batches'>('tickets');
   const [stockSubView, setStockSubView] = useState<'balance' | 'deliveries' | 'pending'>('balance');
   const [bonoNumber, setBonoNumber] = useState<string>(
-    () => `BN-${String(db.kitchenBonos.length + 101).padStart(3, '0')}`
+    () => `KT-${String(db.kitchenBonos.length + 101).padStart(3, '0')}`
   );
   const [bonoQty, setBonoQty] = useState<number>(1);
   const [bonoIsCredit, setBonoIsCredit] = useState(false);
@@ -145,11 +145,11 @@ export const KitchenModule: React.FC = () => {
       [
         {
           id: 'kitchen_ticket',
-          label: language === 'am' ? 'ኪችን ቲኬት (BN-)' : 'Kitchen Tickets (BN-)',
+          label: language === 'am' ? 'የኪችን ትዕዛዝ (KT-)' : 'Kitchen Orders (KT-)',
         },
         {
           id: 'butchery_bono',
-          label: language === 'am' ? 'ስጋ ቤት ቦኖ (BT-)' : 'Butchery Bonos (BT-)',
+          label: language === 'am' ? 'የስጋ ቤት ትዕዛዝ (BT-)' : 'Butchery Orders (BT-)',
         },
         {
           id: 'jebena_buna',
@@ -236,12 +236,12 @@ export const KitchenModule: React.FC = () => {
 
   const formatStreamLabel = (ticketType?: BonoTicketType) => {
     if (ticketType === 'butchery_bono') {
-      return language === 'am' ? 'የስጋ ቤት / ቁርጥ ቦኖ' : 'Butchery Bono';
+      return language === 'am' ? 'የስጋ ቤት / ቁርጥ ትዕዛዝ' : 'Butchery Order';
     }
     if (ticketType === 'jebena_buna') {
       return language === 'am' ? 'የጀበና ቡና (ራሱን የቻለ)' : 'Jebena Buna';
     }
-    return language === 'am' ? 'ኪችን ቲኬት' : 'Kitchen Ticket';
+    return language === 'am' ? 'የኪችን ትዕዛዝ' : 'Kitchen Order';
   };
 
   const handleOpenRequestModal = () => {
@@ -341,7 +341,7 @@ export const KitchenModule: React.FC = () => {
         creditParty: bonoIsCredit ? bonoCreditParty.trim() : undefined,
       });
       if (!res.ok) {
-        setFeedback({ ok: false, text: res.error ?? 'Failed to record ticket/bono.' });
+        setFeedback({ ok: false, text: res.error ?? 'Failed to record order.' });
         return;
       }
 
@@ -438,8 +438,8 @@ export const KitchenModule: React.FC = () => {
           <Lock className="w-4 h-4 text-[#D97706] shrink-0" />
           <span>
             {language === 'am'
-              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) በፋይናንስ ተዘግቷል (Day Locked)። አዲስ ቦኖ ለመመዝገብ ባለቤት ወይም ሥራ አስኪያጅ ቀኑን መክፈት አለባቸው።`
-              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Finance handover. Owner or Manager must unlock the day before recording new tickets/bonos.`}
+              ? `የዛሬ ቀን (${formatDisplayDate(todayISO, calendarMode, language)}) በፋይናንስ ተዘግቷል (Day Locked)። አዲስ ትዕዛዝ ለመመዝገብ ባለቤት ወይም ሥራ አስኪያጅ ቀኑን መክፈት አለባቸው።`
+              : `Today (${formatDisplayDate(todayISO, calendarMode, language)}) is Day Locked after Finance handover. Owner or Manager must unlock the day before recording new orders.`}
           </span>
         </div>
       )}
@@ -492,7 +492,7 @@ export const KitchenModule: React.FC = () => {
               className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 hover:bg-amber-100/70 text-left cursor-pointer transition-colors"
             >
               <div className="font-bold text-slate-900">
-                {language === 'am' ? 'ኪችን ቲኬት (BN-)' : 'Kitchen Tickets (BN-)'}
+                {language === 'am' ? 'የኪችን ትዕዛዝ (KT-)' : 'Kitchen Orders (KT-)'}
               </div>
               <div className="mt-1 font-mono font-bold text-[#D97706] tabular-nums">
                 {db.kitchenBonos.filter((b) => (b.ticketType ?? 'kitchen_ticket') === 'kitchen_ticket' && b.date === todayISO).length}{' '}
@@ -506,7 +506,7 @@ export const KitchenModule: React.FC = () => {
               className="p-4 rounded-xl border border-slate-200 bg-[#F8FAFC] hover:bg-amber-50 text-left cursor-pointer transition-colors"
             >
               <div className="font-bold text-slate-900">
-                {language === 'am' ? 'ስጋ ቤት ቦኖ (BT-)' : 'Butchery Bonos (BT-)'}
+                {language === 'am' ? 'የስጋ ቤት ትዕዛዝ (BT-)' : 'Butchery Orders (BT-)'}
               </div>
               <div className="mt-1 font-mono font-bold text-slate-700 tabular-nums">
                 {db.kitchenBonos.filter((b) => b.ticketType === 'butchery_bono' && b.date === todayISO).length}{' '}
@@ -582,7 +582,7 @@ export const KitchenModule: React.FC = () => {
                       : 'text-slate-700 hover:bg-amber-50'
                   }`}
                 >
-                  {language === 'am' ? 'ቲኬት / ቦኖ መዝግብ' : 'Issue Tickets'}
+                  {language === 'am' ? 'ትዕዛዝ መዝግብ' : 'Record Orders'}
                 </button>
                 {isJebena && (
                   <button
@@ -652,7 +652,7 @@ export const KitchenModule: React.FC = () => {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-800 bg-white border border-slate-300 hover:bg-amber-50 rounded-lg cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>{language === 'am' ? 'ወደ ቲኬት መመዝገቢያ' : 'Back to Tickets'}</span>
+                  <span>{language === 'am' ? 'ወደ ትዕዛዝ መመዝገቢያ' : 'Back to Orders'}</span>
                 </button>
               </div>
               <div className="flex flex-wrap gap-2 max-h-96 overflow-y-auto">
@@ -726,7 +726,7 @@ export const KitchenModule: React.FC = () => {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-800 bg-white border border-slate-300 hover:bg-emerald-50 rounded-lg cursor-pointer"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>{language === 'am' ? 'ወደ ቲኬት' : 'Back to Tickets'}</span>
+                    <span>{language === 'am' ? 'ወደ ትዕዛዝ' : 'Back to Orders'}</span>
                   </button>
                 </div>
               </div>
@@ -911,7 +911,7 @@ export const KitchenModule: React.FC = () => {
                 </div>
               </div>
 
-              {/* Right Col: Bono / Ticket Entry Form */}
+              {/* Right Col: Order Entry Form */}
               <form
                 onSubmit={handleRecordBono}
                 className="bg-white border border-amber-200 rounded-xl p-5 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
@@ -922,15 +922,15 @@ export const KitchenModule: React.FC = () => {
                     <h3 className="text-base font-bold text-slate-900">
                       {activeFlow === 'butchery_bono'
                         ? language === 'am'
-                          ? 'የስጋ ቤት ቦኖ መመዝገቢያ'
-                          : 'Record Butchery Bono'
+                          ? 'የስጋ ቤት ትዕዛዝ መመዝገቢያ'
+                          : 'Record Butchery Order'
                         : isJebena
                         ? language === 'am'
-                          ? 'የጀበና ቡና ቲኬት / ቦኖ'
-                          : 'Record Jebena Buna Ticket'
+                          ? 'የጀበና ቡና ትዕዛዝ'
+                          : 'Record Jebena Buna Order'
                         : language === 'am'
-                        ? 'የኪችን ቲኬት መመዝገቢያ'
-                        : 'Record Kitchen Ticket'}
+                        ? 'የኪችን ትዕዛዝ መመዝገቢያ'
+                        : 'Record Kitchen Order'}
                     </h3>
                     <p className="text-[11px] text-slate-500">
                       {isJebena
@@ -947,7 +947,7 @@ export const KitchenModule: React.FC = () => {
                 <div className="space-y-3.5 text-xs">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
-                      {language === 'am' ? 'ቦኖ / ቲኬት ቁጥር' : 'Ticket / Bono Number'}
+                      {language === 'am' ? 'የትዕዛዝ ቁጥር' : 'Order Number'}
                     </label>
                     <input
                       type="text"
@@ -1043,7 +1043,7 @@ export const KitchenModule: React.FC = () => {
                       }`}
                     >
                       <span className="font-semibold">
-                        {language === 'am' ? 'የቦኖ ጠቅላላ' : 'Ticket Total'}
+                        {language === 'am' ? 'የትዕዛዝ ጠቅላላ' : 'Order Total'}
                       </span>
                       <span
                         className={`text-lg font-mono font-bold ${
@@ -1109,16 +1109,16 @@ export const KitchenModule: React.FC = () => {
                     : 'text-slate-700 hover:bg-amber-50'
                 }`}
               >
-                {language === 'am' ? 'ካሸር የሚጠብቁ' : 'Pending Cashier Tickets'}
+                {language === 'am' ? 'ካሸር የሚጠብቁ' : 'Pending Cashier Sync'}
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <TableExportBar
                 onExportCsv={() =>
                   exportToCSV(
-                    `kitchen-bonos-${todayISO}`,
+                    `kitchen-orders-${todayISO}`,
                     [
-                      'Bono #',
+                      'Order #',
                       'Stream',
                       'Date',
                       'Item',
@@ -1227,15 +1227,15 @@ export const KitchenModule: React.FC = () => {
               <div className="flex items-center justify-between pb-2.5 border-b border-amber-100">
                 <h3 className="text-sm font-bold text-slate-900">
                   {language === 'am'
-                    ? 'ካሸር ማረጋገጫ የሚጠብቁ ቲኬቶች / ቦኖዎች'
-                    : 'Tickets & Bonos Awaiting Cashier Sync'}
+                    ? 'ካሸር ማረጋገጫ የሚጠብቁ ትዕዛዞች'
+                    : 'Orders Awaiting Cashier Sync'}
                 </h3>
               </div>
               {bonoStats.pending.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-500">
                   {language === 'am'
-                    ? 'ሁሉም የኪችን፣ ስጋ ቤት እና ጀበና ቡና ቲኬቶች ከካሸር ጋር ተናበዋል።'
-                    : 'All Kitchen, Butchery & Jebena Buna tickets are synced with Cashier.'}
+                    ? 'ሁሉም የኪችን፣ ስጋ ቤት እና ጀበና ቡና ትዕዛዞች ከካሸር ጋር ተናበዋል።'
+                    : 'All Kitchen, Butchery & Jebena Buna orders are synced with Cashier.'}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -1332,7 +1332,7 @@ export const KitchenModule: React.FC = () => {
         </div>
       )}
 
-      {/* Void Bono Modal */}
+      {/* Void Order Modal */}
       {voidTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 no-print">
           <div className="bg-white border border-amber-200 rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
@@ -1341,8 +1341,8 @@ export const KitchenModule: React.FC = () => {
                 <Ban className="w-5 h-5 text-rose-600" />
                 <h3 className="text-base font-bold text-slate-900">
                   {language === 'am'
-                    ? `ቦኖ መሰረዣ (${voidTarget.bonoNumber})`
-                    : `Void Ticket (${voidTarget.bonoNumber})`}
+                    ? `ትዕዛዝ መሰረዣ (${voidTarget.bonoNumber})`
+                    : `Void Order (${voidTarget.bonoNumber})`}
                 </h3>
               </div>
               <button
@@ -1394,7 +1394,7 @@ export const KitchenModule: React.FC = () => {
                   disabled={busyKey !== null}
                   className="px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-lg cursor-pointer disabled:opacity-50"
                 >
-                  {language === 'am' ? 'ቦኖውን ሰርዝ' : 'Confirm Void'}
+                  {language === 'am' ? 'ትዕዛዙን ሰርዝ' : 'Confirm Void'}
                 </button>
               </div>
             </form>

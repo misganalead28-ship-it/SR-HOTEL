@@ -226,6 +226,8 @@ export interface BarSale {
   menuItemId: string;
   itemName: string;
   inventoryItemId?: string;
+  waiterId?: string;
+  waiterName?: string;
   quantity: number;
   unitPrice: number; // ETB
   totalAmount: number; // ETB
@@ -359,6 +361,8 @@ export interface BonoHandoverEntry {
   station?: BonoStation;
   exceptionType?: BonoExceptionType;
   notes?: string;
+  remarks?: string;
+  signatureConfirmed?: boolean;
   transactionId?: string;
   carryover?: boolean;
   carryoverAccepted?: boolean;

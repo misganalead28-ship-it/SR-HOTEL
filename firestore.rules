@@ -471,7 +471,7 @@ service cloud.firestore {
 
     function isValidBarSale(data) {
       return data.keys().hasAll(['id', 'ownerUid', 'date', 'menuItemId', 'itemName', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'recordedBy', 'createdAt'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'bonoNumber', 'date', 'menuItemId', 'itemName', 'inventoryItemId', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'cashierStatus', 'handedOverToCashier', 'handedOverAt', 'handedOverBy', 'handoverId', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'transactionId', 'recordedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'bonoNumber', 'date', 'menuItemId', 'itemName', 'inventoryItemId', 'waiterId', 'waiterName', 'quantity', 'unitPrice', 'totalAmount', 'paymentMethod', 'isCredit', 'creditParty', 'creditSettled', 'cashierStatus', 'handedOverToCashier', 'handedOverAt', 'handedOverBy', 'handoverId', 'syncedBy', 'syncedAt', 'voided', 'voidReason', 'voidedBy', 'voidedAt', 'transactionId', 'recordedBy', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
         && isOptString(data, 'bonoNumber', 40)
@@ -479,6 +479,8 @@ service cloud.firestore {
         && isValidId(data.menuItemId)
         && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 200
         && isOptString(data, 'inventoryItemId', 128)
+        && (!('waiterId' in data) || isValidId(data.waiterId))
+        && isOptString(data, 'waiterName', 120)
         && data.quantity is number && data.quantity > 0
         && data.unitPrice is number && data.unitPrice >= 0
         && data.totalAmount is number && data.totalAmount >= 0
@@ -543,7 +545,7 @@ service cloud.firestore {
 
     function isValidBonoHandoverEntry(data) {
       return data.keys().hasAll(['id', 'ownerUid', 'date', 'eventType', 'status', 'cashierId', 'cashierName', 'bonoQuantity', 'bonoValue', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'eventType', 'status', 'cashierId', 'cashierName', 'cashierEmail', 'waiterId', 'waiterName', 'targetWaiterId', 'targetWaiterName', 'bonoQuantity', 'bonoValue', 'denominations', 'sourceSaleIds', 'sourceHandoverAllocations', 'availableCash', 'stockDeductions', 'startingCash', 'returnedUnusedQuantity', 'usedBonos', 'expectedCash', 'collectedCash', 'variance', 'varianceReason', 'paymentMethod', 'creditParty', 'voucherRef', 'station', 'exceptionType', 'notes', 'transactionId', 'carryover', 'carryoverAccepted', 'highValueAlert', 'openedBy', 'openedAt', 'createdBy', 'acceptedBy', 'acceptedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'date', 'eventType', 'status', 'cashierId', 'cashierName', 'cashierEmail', 'waiterId', 'waiterName', 'targetWaiterId', 'targetWaiterName', 'bonoQuantity', 'bonoValue', 'denominations', 'sourceSaleIds', 'sourceHandoverAllocations', 'availableCash', 'stockDeductions', 'startingCash', 'returnedUnusedQuantity', 'usedBonos', 'expectedCash', 'collectedCash', 'variance', 'varianceReason', 'paymentMethod', 'creditParty', 'voucherRef', 'station', 'exceptionType', 'notes', 'remarks', 'signatureConfirmed', 'transactionId', 'carryover', 'carryoverAccepted', 'highValueAlert', 'openedBy', 'openedAt', 'createdBy', 'acceptedBy', 'acceptedAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 20
@@ -576,6 +578,8 @@ service cloud.firestore {
         && (!('station' in data) || data.station in ['Bar', 'Kitchen', 'Jebena Buna'])
         && (!('exceptionType' in data) || data.exceptionType in ['Customer Walk-Out', 'Excess Cash/Bono', 'Improper Bono Handling', 'Order/Void Error'])
         && isOptString(data, 'notes', 400)
+        && isOptString(data, 'remarks', 400)
+        && isOptBool(data, 'signatureConfirmed')
         && isOptString(data, 'transactionId', 128)
         && isOptBool(data, 'carryover')
         && isOptBool(data, 'carryoverAccepted')
@@ -1315,6 +1319,13 @@ service cloud.firestore {
             && (isAdmin() || (hasActiveGrant() && grantedRole() == 'cashier'
               && 'cashierEmail' in existing()
               && existing().cashierEmail.lower() == authEmailLower()))
+          ) ||
+          (
+            existing().eventType == 'waiter_issue'
+            && existing().status == 'Issued'
+            && incoming().status == 'Settled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && (isAdmin() || (hasActiveGrant() && grantedRole() in ['cashier', 'owner', 'manager']))
           )
         );
       allow delete: if isValidId(entryId) && isAdmin();
