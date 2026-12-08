@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -114,22 +114,31 @@ export const FinanceModule: React.FC = () => {
   const [payrollSubView, setPayrollSubView] = useState<'sheet' | 'directory'>('sheet');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busyLockRef = useRef(false);
   const runLocked = (key: string, fn: () => void) => {
-    if (busyKey !== null) return;
+    if (busyLockRef.current) return;
+    busyLockRef.current = true;
     setBusyKey(key);
     try {
       fn();
     } finally {
-      window.setTimeout(() => setBusyKey(null), 350);
+      window.setTimeout(() => {
+        busyLockRef.current = false;
+        setBusyKey((current) => (current === key ? null : current));
+      }, 350);
     }
   };
   const runAsyncLocked = async <T,>(key: string, fn: () => Promise<T>): Promise<T | undefined> => {
-    if (busyKey !== null) return undefined;
+    if (busyLockRef.current) return undefined;
+    busyLockRef.current = true;
     setBusyKey(key);
     try {
       return await fn();
     } finally {
-      window.setTimeout(() => setBusyKey(null), 350);
+      window.setTimeout(() => {
+        busyLockRef.current = false;
+        setBusyKey((current) => (current === key ? null : current));
+      }, 350);
     }
   };
 
@@ -208,6 +217,11 @@ export const FinanceModule: React.FC = () => {
     const todayExpense = round2(
       todayTx.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
     );
+    const handedOverToday = round2(
+      db.financeSubmissions
+        .filter((submission) => submission.date === todayISO)
+        .reduce((sum, submission) => sum + submission.netBalance, 0)
+    );
     const allIncome = round2(
       activeTransactions.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0)
     );
@@ -217,12 +231,15 @@ export const FinanceModule: React.FC = () => {
     return {
       todayIncome,
       todayExpense,
-      todayNet: round2(todayIncome - todayExpense),
+      todayNet: round2(todayIncome - todayExpense - handedOverToday),
       allIncome,
       allExpense,
       allNet: round2(allIncome - allExpense),
     };
-  }, [activeTransactions, todayISO]);
+  }, [activeTransactions, db.financeSubmissions, todayISO]);
+  const ownerSummarySubmittedToday = db.financeSubmissions.some(
+    (submission) => submission.date === todayISO && submission.submittedBy === activeUser.name
+  );
 
   // Double-entry Journal Entries (Debit & Credit pairs for every transaction)
   const journalEntries = useMemo(() => {
@@ -1094,7 +1111,7 @@ export const FinanceModule: React.FC = () => {
                 />
                 <button
                   type="button"
-                  disabled={busyKey !== null}
+                  disabled={busyKey !== null || ownerSummarySubmittedToday}
                   onClick={() =>
                     runLocked('sub-owner', () => {
                       const r = submitFinanceToOwner({
@@ -1114,12 +1131,23 @@ export const FinanceModule: React.FC = () => {
                       if (r.ok) {
                         setOwnerNotes('');
                         setOwnerPeriod(`Daily Close ${todayISO}`);
+                        setHandoverSubView('receive');
                       }
                     })
                   }
                   className="w-full py-3 bg-[#D97706] hover:bg-amber-700 text-white text-sm font-bold rounded-xl cursor-pointer transition-colors disabled:opacity-50"
                 >
-                  {language === 'am' ? 'ለባለቤት አስረክብ' : 'Submit Summary to Owner'}
+                  {busyKey === 'sub-owner'
+                    ? language === 'am'
+                      ? 'በማስረከብ ላይ...'
+                      : 'Submitting...'
+                    : ownerSummarySubmittedToday
+                    ? language === 'am'
+                      ? 'ቀድሞ ተልኳል'
+                      : 'Already submitted today'
+                    : language === 'am'
+                      ? 'ለባለቤት አስረክብ'
+                      : 'Submit Summary to Owner'}
                 </button>
               </div>
             </div>

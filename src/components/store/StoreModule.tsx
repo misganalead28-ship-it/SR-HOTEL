@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowRight,
   Check,
   ClipboardCheck,
@@ -101,6 +102,8 @@ export const StoreModule: React.FC = () => {
     confirmBottleReturn,
     updateBottleReturnProgress,
     addInventoryItem,
+    updateInventoryPricing,
+    archiveInventoryItem,
     updateFixedAsset,
     refreshWorkspaceState,
   } = useHotel();
@@ -109,12 +112,12 @@ export const StoreModule: React.FC = () => {
 
   // Consumable items vs Fixed Assets separation
   const consumableInventory = useMemo(
-    () => db.inventory.filter((i) => i.category !== 'fixed_assets'),
+    () => db.inventory.filter((i) => i.category !== 'fixed_assets' && !i.archivedAt),
     [db.inventory]
   );
 
   const fixedAssets = useMemo(
-    () => db.inventory.filter((i) => i.category === 'fixed_assets'),
+    () => db.inventory.filter((i) => i.category === 'fixed_assets' && !i.archivedAt),
     [db.inventory]
   );
 
@@ -146,6 +149,7 @@ export const StoreModule: React.FC = () => {
     () =>
       db.inventory.filter(
         (i) =>
+          !i.archivedAt &&
           i.category === 'beverages_bar' &&
           i.id !== 'inv-coffee' &&
           !i.name.toLowerCase().includes('coffee')
@@ -165,18 +169,35 @@ export const StoreModule: React.FC = () => {
   const [bottleUnitFilter, setBottleUnitFilter] = useState<'ALL' | 'Crate' | 'Bottle'>('ALL');
   const [bottleStatusFilter, setBottleStatusFilter] = useState<'ALL' | 'OPEN' | 'COMPLETED'>('ALL');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busyLockRef = useRef(false);
 
   const runLocked = (key: string, fn: () => void) => {
-    if (busyKey !== null) return;
+    if (busyLockRef.current) return;
+    busyLockRef.current = true;
     setBusyKey(key);
     try {
       fn();
     } finally {
       window.setTimeout(() => {
+        busyLockRef.current = false;
         setBusyKey((curr) => (curr === key ? null : curr));
       }, 350);
     }
   };
+
+  const [showAddProductModal, setShowAddProductModal] = useState(false);
+  const [newProductSku, setNewProductSku] = useState('');
+  const [newProductName, setNewProductName] = useState('');
+  const [newProductAmName, setNewProductAmName] = useState('');
+  const [newProductCategory, setNewProductCategory] =
+    useState<Exclude<InventoryCategory, 'fixed_assets'>>('food_kitchen');
+  const [newProductUnit, setNewProductUnit] = useState('Piece');
+  const [newProductQty, setNewProductQty] = useState('0');
+  const [newProductMin, setNewProductMin] = useState('0');
+  const [newProductCost, setNewProductCost] = useState('0');
+  const [editingProduct, setEditingProduct] = useState<InventoryItem | null>(null);
+  const [editProductCost, setEditProductCost] = useState('');
+  const [editProductMin, setEditProductMin] = useState('');
 
   // Fixed Assets Register filter & modals
   const [assetLocationFilter, setAssetLocationFilter] = useState<string>('ALL');
@@ -270,6 +291,7 @@ export const StoreModule: React.FC = () => {
     if (issueDept === 'Bar') {
       return db.inventory.filter(
         (i) =>
+          !i.archivedAt &&
           i.category === 'beverages_bar' &&
           i.id !== 'inv-coffee' &&
           !i.name.toLowerCase().includes('coffee')
@@ -278,20 +300,23 @@ export const StoreModule: React.FC = () => {
     if (issueDept === 'Jebena Buna') {
       const coffeeItems = db.inventory.filter(
         (i) =>
-          i.id === 'inv-coffee' ||
-          i.name.toLowerCase().includes('coffee') ||
-          i.name.toLowerCase().includes('buna') ||
-          (i.subCategory ?? '').toLowerCase().includes('coffee')
+          !i.archivedAt &&
+          (i.id === 'inv-coffee' ||
+            i.name.toLowerCase().includes('coffee') ||
+            i.name.toLowerCase().includes('buna') ||
+            (i.subCategory ?? '').toLowerCase().includes('coffee'))
       );
       return coffeeItems.length > 0
         ? coffeeItems
-        : db.inventory.filter((i) => i.category === 'food_kitchen');
+        : db.inventory.filter((i) => !i.archivedAt && i.category === 'food_kitchen');
     }
     if (issueDept === 'Kitchen') {
-      return db.inventory.filter((i) => i.category === 'food_kitchen' && i.id !== 'inv-coffee');
+      return db.inventory.filter(
+        (i) => !i.archivedAt && i.category === 'food_kitchen' && i.id !== 'inv-coffee'
+      );
     }
     return db.inventory.filter(
-      (i) => i.category === 'housekeeping' || i.category === 'fixed_assets'
+      (i) => !i.archivedAt && (i.category === 'housekeeping' || i.category === 'fixed_assets')
     );
   }, [db.inventory, issueDept]);
 
@@ -533,7 +558,7 @@ export const StoreModule: React.FC = () => {
       const generatedSku =
         newAssetSku.trim() || `FA-${String(fixedAssets.length + 101).padStart(3, '0')}`;
 
-      addInventoryItem({
+      const result = addInventoryItem({
         sku: generatedSku,
         name: newAssetName.trim(),
         amharicName: newAssetAmName.trim() || newAssetName.trim(),
@@ -547,6 +572,10 @@ export const StoreModule: React.FC = () => {
         minThreshold: 1,
         unitCost: cost,
       });
+      if (!result.ok) {
+        setFeedback({ ok: false, text: result.error ?? 'Failed to register fixed asset.' });
+        return;
+      }
 
       setShowAddAssetModal(false);
       setNewAssetSku('');
@@ -561,6 +590,76 @@ export const StoreModule: React.FC = () => {
             ? `ቋሚ ንብረት ${newAssetAmName.trim() || newAssetName.trim()} (${generatedSku}) ተመዝግቧል።`
             : `Registered fixed asset ${newAssetName.trim()} (${generatedSku}) in ${newAssetLocation}.`,
       });
+    });
+  };
+
+  const handleAddProductSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    runLocked('add_product', () => {
+      const result = addInventoryItem({
+        sku: newProductSku.trim(),
+        name: newProductName.trim(),
+        amharicName: newProductAmName.trim() || newProductName.trim(),
+        category: newProductCategory,
+        unit: newProductUnit.trim(),
+        quantity: Number(newProductQty),
+        minThreshold: Number(newProductMin),
+        unitCost: Number(newProductCost),
+      });
+      if (!result.ok) {
+        setFeedback({ ok: false, text: result.error ?? 'Failed to add product.' });
+        return;
+      }
+      setShowAddProductModal(false);
+      setNewProductSku('');
+      setNewProductName('');
+      setNewProductAmName('');
+      setNewProductCategory('food_kitchen');
+      setNewProductUnit('Piece');
+      setNewProductQty('0');
+      setNewProductMin('0');
+      setNewProductCost('0');
+      setFeedback({ ok: true, text: `Added product ${newProductName.trim()} (${newProductSku.trim()}).` });
+    });
+  };
+
+  const handleOpenEditProduct = (item: InventoryItem) => {
+    setEditingProduct(item);
+    setEditProductCost(String(item.wacCost));
+    setEditProductMin(String(item.minThreshold));
+  };
+
+  const handleSaveProductPricing = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingProduct) return;
+    runLocked(`edit_product-${editingProduct.id}`, () => {
+      const result = updateInventoryPricing(editingProduct.id, {
+        wacCost: Number(editProductCost),
+        minThreshold: Number(editProductMin),
+      });
+      if (!result.ok) {
+        setFeedback({ ok: false, text: result.error ?? 'Failed to update product pricing.' });
+        return;
+      }
+      setFeedback({ ok: true, text: `Updated ${editingProduct.name} price and minimum stock.` });
+      setEditingProduct(null);
+    });
+  };
+
+  const handleArchiveProduct = (item: InventoryItem) => {
+    const confirmed = window.confirm(
+      language === 'am'
+        ? `${item.amharicName || item.name} ወደ ማህደር ይዛወር? ሁሉም የክፍል ክምችት ዜሮ መሆን አለበት።`
+        : `Archive ${item.name}? All department stock must be zero.`
+    );
+    if (!confirmed) return;
+    runLocked(`archive_product-${item.id}`, () => {
+      const result = archiveInventoryItem(item.id);
+      setFeedback(
+        result.ok
+          ? { ok: true, text: `Archived ${item.name} (${item.sku}).` }
+          : { ok: false, text: result.error ?? 'Failed to archive product.' }
+      );
     });
   };
 
@@ -1200,6 +1299,14 @@ export const StoreModule: React.FC = () => {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAddProductModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#4D7C5B] hover:bg-[#3d6349] rounded-lg cursor-pointer no-print"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{language === 'am' ? 'አዲስ ምርት' : 'Add Product'}</span>
+                </button>
                 <select
                   value={stockCategoryFilter}
                   onChange={(e) =>
@@ -1289,13 +1396,15 @@ export const StoreModule: React.FC = () => {
                     <th className="py-2.5 px-4 text-right">Jebena Buna</th>
                     <th className="py-2.5 px-4 text-right">Bar</th>
                     <th className="py-2.5 px-4 text-right">Min</th>
+                    <th className="py-2.5 px-4 text-right">Unit Cost (ETB)</th>
                     <th className="py-2.5 px-4 text-right">Value (ETB)</th>
+                    <th className="py-2.5 px-4 text-right no-print">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredStock.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-500">
+                      <td colSpan={10} className="py-8 text-center text-slate-500">
                         {language === 'am' ? 'ምንም የስቶክ እቃ አልተገኘም።' : 'No stock items match your filter.'}
                       </td>
                     </tr>
@@ -1325,8 +1434,31 @@ export const StoreModule: React.FC = () => {
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-500">
                           {i.minThreshold}
                         </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                          {formatETB(i.wacCost)}
+                        </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-800">
                           {formatETB(i.quantity * i.wacCost)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right no-print">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditProduct(i)}
+                              title={language === 'am' ? 'ዋጋ አስተካክል' : 'Edit price'}
+                              className="p-1.5 rounded-md text-slate-600 hover:bg-amber-50 hover:text-amber-800 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleArchiveProduct(i)}
+                              title={language === 'am' ? 'ወደ ማህደር አስገባ' : 'Archive product'}
+                              className="p-1.5 rounded-md text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                            >
+                              <Archive className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1335,6 +1467,202 @@ export const StoreModule: React.FC = () => {
               </table>
             </div>
           </div>
+          {showAddProductModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 no-print">
+              <form
+                onSubmit={handleAddProductSubmit}
+                className="w-full max-w-xl space-y-4 rounded-2xl border border-amber-200 bg-white p-5 shadow-xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-slate-950">
+                    {language === 'am' ? 'አዲስ የስቶክ ምርት ጨምር' : 'Add Inventory Product'}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddProductModal(false)}
+                    aria-label="Close"
+                    className="rounded-md p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
+                  <label className="font-semibold text-slate-700">
+                    SKU
+                    <input
+                      required
+                      value={newProductSku}
+                      onChange={(event) => setNewProductSku(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="font-semibold text-slate-700">
+                    {language === 'am' ? 'ምድብ' : 'Category'}
+                    <select
+                      value={newProductCategory}
+                      onChange={(event) =>
+                        setNewProductCategory(
+                          event.target.value as Exclude<InventoryCategory, 'fixed_assets'>
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    >
+                      <option value="food_kitchen">Food & Kitchen</option>
+                      <option value="beverages_bar">Beverages & Bar</option>
+                      <option value="housekeeping">Housekeeping</option>
+                    </select>
+                  </label>
+                  <label className="font-semibold text-slate-700">
+                    {language === 'am' ? 'የምርት ስም' : 'Product name'}
+                    <input
+                      required
+                      value={newProductName}
+                      onChange={(event) => setNewProductName(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="font-semibold text-slate-700">
+                    {language === 'am' ? 'የአማርኛ ስም' : 'Amharic name'}
+                    <input
+                      value={newProductAmName}
+                      onChange={(event) => setNewProductAmName(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="font-semibold text-slate-700">
+                    {language === 'am' ? 'መለኪያ' : 'Unit'}
+                    <input
+                      required
+                      value={newProductUnit}
+                      onChange={(event) => setNewProductUnit(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="font-semibold text-slate-700">
+                    {language === 'am' ? 'መነሻ ክምችት' : 'Opening stock'}
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      value={newProductQty}
+                      onChange={(event) => setNewProductQty(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="font-semibold text-slate-700">
+                    {language === 'am' ? 'ዝቅተኛ ክምችት' : 'Minimum stock'}
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      value={newProductMin}
+                      onChange={(event) => setNewProductMin(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="font-semibold text-slate-700">
+                    {language === 'am' ? 'የአንድ እቃ ዋጋ (ብር)' : 'Unit cost (ETB)'}
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      value={newProductCost}
+                      onChange={(event) => setNewProductCost(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddProductModal(false)}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+                  >
+                    {language === 'am' ? 'ተወው' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busyKey !== null}
+                    className="rounded-lg bg-[#4D7C5B] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                  >
+                    {busyKey === 'add_product'
+                      ? language === 'am'
+                        ? 'በመጨመር ላይ...'
+                        : 'Adding...'
+                      : language === 'am'
+                        ? 'ምርት ጨምር'
+                        : 'Add Product'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+          {editingProduct && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 no-print">
+              <form
+                onSubmit={handleSaveProductPricing}
+                className="w-full max-w-md space-y-4 rounded-2xl border border-amber-200 bg-white p-5 shadow-xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-slate-950">
+                    {language === 'am' ? 'የምርት ዋጋ አስተካክል' : 'Update Product Price'}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingProduct(null)}
+                    aria-label="Close"
+                    className="rounded-md p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <p className="text-xs font-semibold text-slate-600">{editingProduct.name} · {editingProduct.sku}</p>
+                <label className="block text-xs font-semibold text-slate-700">
+                  {language === 'am' ? 'የአንድ እቃ ዋጋ (ብር)' : 'Unit cost (ETB)'}
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={editProductCost}
+                    onChange={(event) => setEditProductCost(event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  {language === 'am' ? 'ዝቅተኛ ክምችት' : 'Minimum stock'}
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={editProductMin}
+                    onChange={(event) => setEditProductMin(event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </label>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingProduct(null)}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+                  >
+                    {language === 'am' ? 'ተወው' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busyKey !== null}
+                    className="rounded-lg bg-[#D97706] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                  >
+                    {language === 'am' ? 'አስቀምጥ' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

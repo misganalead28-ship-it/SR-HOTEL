@@ -94,6 +94,7 @@ export interface CostLayer {
 
 export interface InventoryItem {
   id: string;
+  archivedAt?: string;
   sku: string;
   name: string;
   amharicName: string;

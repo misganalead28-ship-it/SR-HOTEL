@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -64,13 +64,18 @@ export const KitchenModule: React.FC = () => {
   const todayLocked = isDateLocked(todayISO);
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busyLockRef = useRef(false);
   const runLocked = (key: string, fn: () => void) => {
-    if (busyKey !== null) return;
+    if (busyLockRef.current) return;
+    busyLockRef.current = true;
     setBusyKey(key);
     try {
       fn();
     } finally {
-      window.setTimeout(() => setBusyKey(null), 350);
+      window.setTimeout(() => {
+        busyLockRef.current = false;
+        setBusyKey((current) => (current === key ? null : current));
+      }, 350);
     }
   };
 
@@ -185,6 +190,7 @@ export const KitchenModule: React.FC = () => {
     () =>
       db.inventory.filter(
         (i) =>
+          !i.archivedAt &&
           i.category === 'food_kitchen' &&
           !isExcludedCatalogItem(i.name, i.subCategory, i.brandOrLocation)
       ),
@@ -1064,7 +1070,13 @@ export const KitchenModule: React.FC = () => {
                         : 'bg-[#D97706] hover:bg-amber-700'
                     }`}
                   >
-                    {language === 'am' ? 'መዝግብ እና ወደ ካሸር ላክ' : 'Record & Send to Cashier'}
+                    {busyKey === 'bono'
+                      ? language === 'am'
+                        ? 'በመላክ ላይ...'
+                        : 'Sending...'
+                      : language === 'am'
+                        ? 'መዝግብ እና ወደ ካሸር ላክ'
+                        : 'Record & Send to Cashier'}
                   </button>
                 </div>
               </form>

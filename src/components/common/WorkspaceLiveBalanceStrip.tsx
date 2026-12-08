@@ -37,6 +37,7 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
     if (activeModule === 'bar') {
       const barItems = db.inventory.filter(
         (i) =>
+          !i.archivedAt &&
           i.category !== 'fixed_assets' &&
           (i.category === 'beverages_bar' || (i.barQty ?? 0) > 0) &&
           i.id !== 'inv-coffee' &&
@@ -300,7 +301,9 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
 
     // 3. STORE LIVE BALANCE STRIP
     if (activeModule === 'store') {
-      const consumableInventory = db.inventory.filter((i) => i.category !== 'fixed_assets');
+      const consumableInventory = db.inventory.filter(
+        (i) => i.category !== 'fixed_assets' && !i.archivedAt
+      );
       const totalStoreValue = roundBonoAmount(
         consumableInventory.reduce((s, i) => s + i.quantity * i.wacCost, 0)
       );
@@ -456,6 +459,7 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
     if (activeModule === 'owner_manager' || activeModule === 'finance') {
       const consumableItems = db.inventory.filter(
         (i) =>
+          !i.archivedAt &&
           i.category !== 'fixed_assets' &&
           !isExcludedCatalogItem(i.name, i.subCategory, i.brandOrLocation)
       );

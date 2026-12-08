@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -86,6 +86,7 @@ export const BarModule: React.FC = () => {
   const [isCreditSale, setIsCreditSale] = useState(false);
   const [creditParty, setCreditParty] = useState('');
   const [handoverCountedAmount, setHandoverCountedAmount] = useState('');
+  const handoverLockRef = useRef(false);
 
   // Void Bar Bono modal
   const [voidTarget, setVoidTarget] = useState<BarSale | null>(null);
@@ -125,6 +126,7 @@ export const BarModule: React.FC = () => {
     () =>
       db.inventory.filter(
         (i) =>
+          !i.archivedAt &&
           i.category === 'beverages_bar' &&
           i.id !== 'inv-coffee' &&
           !i.name.toLowerCase().includes('coffee') &&
@@ -189,7 +191,7 @@ export const BarModule: React.FC = () => {
 
   const submitBarmanHandover = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (busyKey !== null) return;
+    if (busyKey !== null || handoverLockRef.current) return;
     const countedBonoAmount = Number(handoverCountedAmount);
     if (handoverCountedAmount.trim() === '' || !Number.isFinite(countedBonoAmount) || countedBonoAmount < 0) {
       setFeedback({
@@ -202,6 +204,7 @@ export const BarModule: React.FC = () => {
       return;
     }
 
+    handoverLockRef.current = true;
     setBusyKey('handover-all');
     try {
       const result = await handoverBarBonosToCashier({ countedBonoAmount });
@@ -215,7 +218,10 @@ export const BarModule: React.FC = () => {
       });
       if (result.ok) setHandoverCountedAmount('');
     } finally {
-      window.setTimeout(() => setBusyKey(null), 350);
+      window.setTimeout(() => {
+        handoverLockRef.current = false;
+        setBusyKey((current) => (current === 'handover-all' ? null : current));
+      }, 350);
     }
   };
 
@@ -1072,9 +1078,13 @@ export const BarModule: React.FC = () => {
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>
-                        {language === 'am'
-                          ? `ለካሸር አስረክብ (${formatETB(todaySalesSummary.unsubmittedTotal)})`
-                          : `Submit to Cashier (${formatETB(todaySalesSummary.unsubmittedTotal)})`}
+                        {busyKey === 'handover-all'
+                          ? language === 'am'
+                            ? 'በማስረከብ ላይ...'
+                            : 'Sending...'
+                          : language === 'am'
+                            ? `ለካሸር አስረክብ (${formatETB(todaySalesSummary.unsubmittedTotal)})`
+                            : `Submit to Cashier (${formatETB(todaySalesSummary.unsubmittedTotal)})`}
                       </span>
                     </button>
                   </form>

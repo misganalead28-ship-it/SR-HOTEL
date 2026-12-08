@@ -805,11 +805,12 @@ interface HotelContextValue {
     quantity: number;
     minThreshold: number;
     unitCost: number;
-  }) => void;
+  }) => { ok: boolean; error?: string };
   updateInventoryPricing: (
     itemId: string,
     payload: { wacCost: number; quantity?: number; minThreshold?: number }
-  ) => void;
+  ) => { ok: boolean; error?: string };
+  archiveInventoryItem: (itemId: string) => { ok: boolean; error?: string };
   updateFixedAsset: (
     itemId: string,
     payload: {
@@ -2770,6 +2771,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               const data = d.data();
               return {
                 id: String(data.id ?? d.id),
+                archivedAt: data.archivedAt ? tsToIso(data.archivedAt) : undefined,
                 sku: String(data.sku ?? ''),
                 name: String(data.name ?? ''),
                 amharicName: String(data.amharicName ?? ''),
@@ -3704,8 +3706,31 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const addInventoryItem: HotelContextValue['addInventoryItem'] = (payload) => {
-    if (!isAuthenticated) return;
-    if (isExcludedCatalogItem(payload.name) || isExcludedCatalogItem(payload.amharicName)) return;
+    if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
+    if (!permissions.canManageInventory) {
+      return { ok: false, error: 'You do not have permission to manage inventory.' };
+    }
+    if (!payload.sku.trim() || !payload.name.trim() || !payload.unit.trim()) {
+      return { ok: false, error: 'SKU, item name, and unit are required.' };
+    }
+    if (
+      db.inventory.some((item) => item.sku.trim().toLowerCase() === payload.sku.trim().toLowerCase())
+    ) {
+      return { ok: false, error: `SKU ${payload.sku.trim()} already exists.` };
+    }
+    if (isExcludedCatalogItem(payload.name) || isExcludedCatalogItem(payload.amharicName)) {
+      return { ok: false, error: 'This item cannot be added to the inventory catalog.' };
+    }
+    if (
+      !Number.isFinite(payload.quantity) ||
+      payload.quantity < 0 ||
+      !Number.isFinite(payload.minThreshold) ||
+      payload.minThreshold < 0 ||
+      !Number.isFinite(payload.unitCost) ||
+      payload.unitCost < 0
+    ) {
+      return { ok: false, error: 'Opening quantity, minimum stock, and unit cost must be non-negative numbers.' };
+    }
 
     const nowIso = new Date().toISOString();
     const newItem: InventoryItem = {
@@ -3771,12 +3796,26 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         `inventory/${newItem.id}`
       );
     }
+    return { ok: true };
   };
 
   const updateInventoryPricing: HotelContextValue['updateInventoryPricing'] = (itemId, payload) => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
+    if (!permissions.canManageInventory) {
+      return { ok: false, error: 'You do not have permission to manage inventory.' };
+    }
     const target = db.inventory.find((i) => i.id === itemId);
-    if (!target) return;
+    if (!target || target.archivedAt) return { ok: false, error: 'Active inventory item not found.' };
+    if (
+      !Number.isFinite(payload.wacCost) ||
+      payload.wacCost < 0 ||
+      (payload.quantity !== undefined &&
+        (!Number.isFinite(payload.quantity) || payload.quantity < 0)) ||
+      (payload.minThreshold !== undefined &&
+        (!Number.isFinite(payload.minThreshold) || payload.minThreshold < 0))
+    ) {
+      return { ok: false, error: 'Price, quantity, and minimum stock must be non-negative numbers.' };
+    }
 
     const nextCost = Math.max(0, round2(payload.wacCost));
     const nextQty =
@@ -3845,6 +3884,68 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         `inventory/${target.id}`
       );
     }
+    return { ok: true };
+  };
+
+  const archiveInventoryItem: HotelContextValue['archiveInventoryItem'] = (itemId) => {
+    if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
+    if (!permissions.canManageInventory) {
+      return { ok: false, error: 'You do not have permission to manage inventory.' };
+    }
+    const target = db.inventory.find((item) => item.id === itemId && !item.archivedAt);
+    if (!target) return { ok: false, error: 'Active inventory item not found.' };
+    if (
+      target.quantity > 0 ||
+      (target.kitchenQty ?? 0) > 0 ||
+      (target.barQty ?? 0) > 0 ||
+      (target.jebenaQty ?? 0) > 0
+    ) {
+      return { ok: false, error: 'An item can only be archived after all department stock is zero.' };
+    }
+    if (
+      db.menuItems.some(
+        (menuItem) =>
+          menuItem.recipe.some((ingredient) => ingredient.inventoryItemId === target.id)
+      )
+    ) {
+      return {
+        ok: false,
+        error: 'Remove this item from all menu recipes before archiving it.',
+      };
+    }
+
+    const archivedAt = new Date().toISOString();
+    const log = createAuditLog(
+      'Inventory',
+      'UPDATE',
+      `Archived inventory item ${target.name} (${target.sku})`
+    );
+    setDb((prev) => ({
+      ...prev,
+      inventory: prev.inventory.map((item) =>
+        item.id === target.id ? { ...item, archivedAt } : item
+      ),
+      auditLogs: [log, ...prev.auditLogs],
+    }));
+
+    if (workspaceOwnerUid) {
+      persistFirestore(
+        [
+          (batch) =>
+            batch.update(doc(firestoreDb, 'inventory', sanitizeId(target.id)), {
+              archivedAt,
+              updatedAt: serverTimestamp(),
+            }),
+          (batch) =>
+            batch.set(
+              doc(firestoreDb, 'audit_logs', log.id),
+              toAuditPayload(log, workspaceOwnerUid)
+            ),
+        ],
+        `inventory/${target.id}`
+      );
+    }
+    return { ok: true };
   };
 
   const updateFixedAsset: HotelContextValue['updateFixedAsset'] = (itemId, payload) => {
@@ -3924,6 +4025,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     const target = db.inventory.find((i) => i.id === payload.itemId);
     if (!target) return { ok: false, error: 'Inventory item not found.' };
+    if (target.archivedAt) return { ok: false, error: 'Archived inventory items cannot receive stock.' };
     if (payload.quantity <= 0 || payload.unitPrice <= 0) {
       return { ok: false, error: 'Quantity and unit price must be greater than zero.' };
     }
@@ -4070,6 +4172,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     const target = db.inventory.find((i) => i.id === payload.itemId);
     if (!target) return { ok: false, error: 'Item not found.' };
+    if (target.archivedAt) return { ok: false, error: 'Archived inventory items cannot be issued.' };
     if (payload.quantity <= 0) return { ok: false, error: 'Quantity must be positive.' };
     if (payload.quantity > target.quantity) {
       return {
@@ -4191,6 +4294,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     const target = db.inventory.find((i) => i.id === payload.itemId);
     if (!target) return { ok: false, error: 'Item not found.' };
+    if (target.archivedAt) return { ok: false, error: 'Archived inventory items cannot be adjusted.' };
     if (payload.quantity <= 0) return { ok: false, error: 'Quantity must be positive.' };
 
     const dept: IssueDepartment = payload.department ?? 'Main Store';
@@ -4392,6 +4496,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!target) {
       return { ok: false, error: 'Inventory item not found.' };
     }
+    if (target.archivedAt) return { ok: false, error: 'Archived inventory items cannot be issued.' };
 
     const isOwnerRequest = req.requestTarget === 'owner' || req.department === 'Main Store';
     const today = getTodayISO();
@@ -5756,6 +5861,9 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const today = getTodayISO();
     const nowIso = new Date().toISOString();
     const targetItem = db.inventory.find((i) => i.id === req.itemId);
+    if (targetItem?.archivedAt) {
+      return { ok: false, error: 'Archived inventory items cannot receive a department handover.' };
+    }
     let updatedItem: InventoryItem | null = null;
     if (
       targetItem &&
@@ -7921,6 +8029,13 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     overrideBy,
   }) => {
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
+    if (
+      db.cashierHandovers.some(
+        (handover) => handover.date === date && handover.cashierName === activeUser.name
+      )
+    ) {
+      return { ok: false, error: 'A handover for this cashier and date has already been submitted.' };
+    }
     if (isDateLocked(date)) {
       return {
         ok: false,
@@ -8101,12 +8216,21 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }) => {
     if (!isAuthenticated) return { ok: false, error: 'Not signed in.' };
     const today = getTodayISO();
+    if (
+      db.financeSubmissions.some(
+        (submission) =>
+          submission.date === today && submission.submittedBy === activeUser.name
+      )
+    ) {
+      return { ok: false, error: 'A Finance summary has already been submitted today.' };
+    }
+    const submissionPeriod = periodLabel.trim() || `Daily Finance Summary (${today})`;
     const nowIso = new Date().toISOString();
     const netBalance = round2(totalIncome - totalExpense);
     const sub: FinanceOwnerSubmission = {
       id: nextUniqueId('fsub'),
       date: today,
-      periodLabel: periodLabel.trim() || `Daily Finance Summary (${today})`,
+      periodLabel: submissionPeriod,
       totalIncome: round2(totalIncome),
       totalExpense: round2(totalExpense),
       netBalance,
@@ -10171,7 +10295,10 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const wipeTestData: HotelContextValue['wipeTestData'] = async (scope) => {
-    if (!isAuthenticated) return { deletedDocs: 0 };
+    if (!isAuthenticated) throw new Error('Sign in before resetting demo/test data.');
+    if (activeUser.role !== 'owner' || !permissions.canCleanTestData) {
+      throw new Error('Only the Owner can reset demo/test data.');
+    }
     replaceAllPendingRef.current = true;
     let deletedDocs = 0;
 
@@ -10363,6 +10490,7 @@ export const HotelProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setQuickActionModal,
         addInventoryItem,
         updateInventoryPricing,
+        archiveInventoryItem,
         updateFixedAsset,
         recordStockIn,
         recordStockOut,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowRightLeft,
@@ -212,6 +212,7 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
 
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const busyActionRef = useRef(false);
 
   const defaultTabForSection = (sec: PanelSection): CashierSubTab => {
     if (sec === 'transfer_credit') return 'transfer_credit';
@@ -230,12 +231,16 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
 
   const label = (en: string, am: string) => (language === 'am' ? am : en);
   const runLocked = async (key: string, fn: () => void | Promise<void>) => {
-    if (busyAction) return;
+    if (busyActionRef.current) return;
+    busyActionRef.current = true;
     setBusyAction(key);
     try {
       await fn();
     } finally {
-      window.setTimeout(() => setBusyAction(null), 350);
+      window.setTimeout(() => {
+        busyActionRef.current = false;
+        setBusyAction(null);
+      }, 350);
     }
   };
   const feedback = (result: { ok: boolean; error?: string }, successText: string) => {
@@ -957,6 +962,7 @@ export const BonoHandoverPanel: React.FC<{ mode: PanelMode; section?: PanelSecti
         setReturnedByDenom(resetMap);
         setCollectedCash('');
         setVarianceReason('');
+        setSettleWaiterId('');
       }
     });
   };

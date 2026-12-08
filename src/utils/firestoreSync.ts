@@ -224,6 +224,7 @@ export function toInventoryPayload(item: InventoryItem, ownerUid: string, isCrea
   return stripUndefined({
     id: sanitizeId(item.id),
     ownerUid: sanitizeId(ownerUid),
+    ...(item.archivedAt ? { archivedAt: item.archivedAt } : {}),
     sku: clip(item.sku, LIMITS.SKU, 'SKU-001'),
     name: clip(item.name, LIMITS.ITEM_NAME, 'Item'),
     amharicName: clip(item.amharicName, LIMITS.ITEM_NAME, item.name),

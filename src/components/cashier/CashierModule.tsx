@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -125,6 +125,7 @@ export const CashierModule: React.FC = () => {
   const [overridePassword, setOverridePassword] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const handoverLockRef = useRef(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -495,17 +496,27 @@ export const CashierModule: React.FC = () => {
     const barTotal = db.barSales
       .filter((b) => b.date === todayISO && !b.voided && b.cashierStatus !== 'Voided')
       .reduce((s, b) => s + b.totalAmount, 0);
+    const alreadyHandedOver = db.cashierHandovers
+      .filter((handover) => handover.date === todayISO && handover.cashierName === activeUser.name)
+      .reduce(
+        (sum, handover) =>
+          sum + (handover.cashDigitalTotal ?? handover.netHandoverAmount - (handover.creditTotal ?? 0)),
+        0
+      );
 
     return {
       totalIncome,
       creditTotal,
       cashDigitalTotal,
       totalExpense,
-      netBalance: cashDigitalTotal - totalExpense,
+      netBalance: cashDigitalTotal - totalExpense - alreadyHandedOver,
+      handoverSubmitted: db.cashierHandovers.some(
+        (handover) => handover.date === todayISO && handover.cashierName === activeUser.name
+      ),
       barTotal,
       todayTx,
     };
-  }, [db.transactions, db.barSales, todayISO]);
+  }, [db.transactions, db.barSales, db.cashierHandovers, todayISO, activeUser.name]);
 
   const formatStreamLabel = (stream: UnifiedBonoRow['stream']) => {
     if (stream === 'bar_bono') return language === 'am' ? 'ባር ቦኖ' : 'Bar Bono';
@@ -701,7 +712,8 @@ export const CashierModule: React.FC = () => {
   const canSelfOverride = ['owner', 'manager'].includes(activeUser.role);
 
   const handleHandover = async () => {
-    if (busyKey) return;
+    if (busyKey || handoverLockRef.current) return;
+    handoverLockRef.current = true;
     setBusyKey('handover');
     try {
       let resolvedOverrideBy: string | undefined;
@@ -772,8 +784,12 @@ export const CashierModule: React.FC = () => {
       setOverrideUsername('');
       setOverridePassword('');
       setOverrideReason('');
+      setActiveTaskId('accept_bono');
     } finally {
-      window.setTimeout(() => setBusyKey(null), 400);
+      window.setTimeout(() => {
+        handoverLockRef.current = false;
+        setBusyKey((current) => (current === 'handover' ? null : current));
+      }, 400);
     }
   };
 
@@ -1448,7 +1464,7 @@ export const CashierModule: React.FC = () => {
                   />
                   <button
                     type="button"
-                    disabled={todayLocked || busyKey === 'handover'}
+                    disabled={todayLocked || busyKey === 'handover' || todaySummary.handoverSubmitted}
                     onClick={() => void handleHandover()}
                     className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#D97706] hover:bg-amber-700 text-white text-xs font-bold rounded-lg cursor-pointer shrink-0 disabled:opacity-50"
                   >
@@ -1458,6 +1474,10 @@ export const CashierModule: React.FC = () => {
                         ? language === 'am'
                           ? 'በማስረከብ ላይ...'
                           : 'Submitting...'
+                        : todaySummary.handoverSubmitted
+                        ? language === 'am'
+                          ? 'ተረክቧል'
+                          : 'Already submitted'
                         : language === 'am'
                         ? 'ወደ ፋይናንስ አስረክብ'
                         : 'Hand Over to Finance'}

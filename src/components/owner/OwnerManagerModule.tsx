@@ -745,10 +745,14 @@ export const OwnerManagerModule: React.FC = () => {
       .filter((m) => m.type === 'stock_out')
       .reduce((s, m) => s + m.totalValue, 0);
 
-    const consumableItems = db.inventory.filter((i) => i.category !== 'fixed_assets');
+    const consumableItems = db.inventory.filter(
+      (i) => i.category !== 'fixed_assets' && !i.archivedAt
+    );
     const consumableStockValue = consumableItems.reduce((s, i) => s + i.quantity * i.wacCost, 0);
 
-    const fixedAssets = db.inventory.filter((i) => i.category === 'fixed_assets');
+    const fixedAssets = db.inventory.filter(
+      (i) => i.category === 'fixed_assets' && !i.archivedAt
+    );
     const fixedAssetsValue = fixedAssets.reduce((s, a) => s + a.quantity * a.wacCost, 0);
     const fixedAssetsRepair = fixedAssets.filter(
       (a) => (a.assetStatus ?? 'Active') === 'Under Repair'
@@ -993,6 +997,11 @@ export const OwnerManagerModule: React.FC = () => {
 
   const handleConfirmWipe = async () => {
     if (!pendingWipe) return;
+    if (activeUser.role !== 'owner' || !permissions.canCleanTestData) {
+      setPendingWipe(null);
+      setStaffModalFeedback({ ok: false, text: 'Only the Owner can reset demo/test data.' });
+      return;
+    }
     const target = pendingWipe;
     setPendingWipe(null);
     setBusyScope(target.scope);
@@ -5636,15 +5645,15 @@ export const OwnerManagerModule: React.FC = () => {
                     </div>
                   </div>
 
-                  {permissions.canCleanTestData && (
+                  {activeUser.role === 'owner' && permissions.canCleanTestData && (
                     <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                       <div className="text-xs space-y-1">
                         <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
                           <Database className="w-4 h-4 text-[#D97706]" />
                           <span>
                             {language === 'am'
-                              ? 'የሙከራ ዳታ ማጽጃ እና ካታሎግ መጫኛ'
-                              : 'Pre-Launch Test Data Cleanup & Catalog Sync'}
+                              ? 'የሙከራ ዳታ ዳግም ማስጀመር እና ካታሎግ'
+                              : 'Demo/Test Data Reset & Catalog Sync'}
                           </span>
                         </div>
                         <p className="text-slate-600">
@@ -5675,7 +5684,7 @@ export const OwnerManagerModule: React.FC = () => {
                           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer disabled:opacity-45"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete All Test Data</span>
+                          <span>Reset Demo/Test Figures</span>
                         </button>
                       </div>
                     </div>
