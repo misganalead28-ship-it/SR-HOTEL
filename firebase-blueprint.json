@@ -998,7 +998,7 @@
     },
     "BarSale": {
       "title": "BarSale",
-      "description": "Bar beverage sale (excluding coffee) deducting Bar shelf stock and synced via Bar Bono.",
+      "description": "Bar beverage sale (excluding coffee) deducting Bar shelf stock and collecting cash from waiters for handover to Cashier.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -1008,6 +1008,8 @@
         "menuItemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "itemName": { "type": "string", "minLength": 1, "maxLength": 200 },
         "inventoryItemId": { "type": "string", "maxLength": 128 },
+        "waiterId": { "type": "string", "maxLength": 128 },
+        "waiterName": { "type": "string", "maxLength": 120 },
         "quantity": { "type": "number" },
         "unitPrice": { "type": "number" },
         "totalAmount": { "type": "number" },
@@ -1103,6 +1105,8 @@
         "station": { "type": "string", "enum": ["Bar", "Kitchen", "Jebena Buna"] },
         "exceptionType": { "type": "string", "enum": ["Customer Walk-Out", "Excess Cash/Bono", "Improper Bono Handling", "Order/Void Error"] },
         "notes": { "type": "string", "maxLength": 400 },
+        "remarks": { "type": "string", "maxLength": 400 },
+        "signatureConfirmed": { "type": "boolean" },
         "transactionId": { "type": "string", "maxLength": 128 },
         "carryover": { "type": "boolean" },
         "carryoverAccepted": { "type": "boolean" },

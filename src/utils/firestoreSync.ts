@@ -508,6 +508,8 @@ export function toBarSalePayload(s: BarSale, ownerUid: string, isCreate = true) 
     menuItemId: sanitizeId(s.menuItemId),
     itemName: clip(s.itemName, LIMITS.LONG_NAME, 'Beverage'),
     ...(s.inventoryItemId ? { inventoryItemId: sanitizeId(s.inventoryItemId) } : {}),
+    ...(s.waiterId ? { waiterId: sanitizeId(s.waiterId) } : {}),
+    ...(s.waiterName ? { waiterName: clip(s.waiterName, LIMITS.NAME) } : {}),
     quantity: Math.max(0.01, Number(s.quantity) || 1),
     unitPrice: Math.max(0, Number(s.unitPrice) || 0),
     totalAmount: Math.max(0, Number(s.totalAmount) || 0),
@@ -637,6 +639,10 @@ export function toBonoHandoverPayload(entry: BonoHandoverEntry, ownerUid: string
     station: entry.station,
     exceptionType: entry.exceptionType,
     notes: entry.notes ? clip(entry.notes, LIMITS.NOTES) : undefined,
+    remarks: entry.remarks ? clip(entry.remarks, LIMITS.NOTES) : undefined,
+    ...(typeof entry.signatureConfirmed === 'boolean'
+      ? { signatureConfirmed: entry.signatureConfirmed }
+      : {}),
     transactionId: entry.transactionId ? sanitizeId(entry.transactionId) : undefined,
     ...(typeof entry.carryover === 'boolean' ? { carryover: entry.carryover } : {}),
     ...(typeof entry.carryoverAccepted === 'boolean'

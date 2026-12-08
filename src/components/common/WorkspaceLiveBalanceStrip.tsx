@@ -2,10 +2,9 @@ import React, { useMemo } from 'react';
 import { CheckCircle2, AlertTriangle, Clock } from 'lucide-react';
 import { useHotel } from '../../context/HotelContext';
 import {
-  computeCashierBonoStockByDenom,
-  computeDropBoxTotalsByStation,
+  computeCashierAvailableCashPool,
   computeThreeWayAuditSummary,
-  computeWaiterBonoStockByDenom,
+  computeWaiterHeldCashFloat,
   roundBonoAmount,
 } from '../../utils/bonoUtils';
 import { isExcludedCatalogItem } from '../../utils/catalogLoader';
@@ -56,7 +55,17 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
           .reduce((sum, m) => sum + m.totalValue, 0)
       );
 
-      // Unsubmitted bonos collected from waiters (resets to 0 upon handover or Cashier sync)
+      // Aggregate daily Bar drinks cash handovers awaiting Cashier acceptance (resets to 0 upon Cashier accept)
+      const pendingBarHandovers = entries.filter(
+        (e) => e.eventType === 'bar_handover' && e.status === 'PENDING_CASHIER_AUTH'
+      );
+      const pendingAggregateBarTotal = roundBonoAmount(
+        pendingBarHandovers
+          .filter((e) => !(Array.isArray(e.sourceSaleIds) && e.sourceSaleIds.length > 0))
+          .reduce((sum, e) => sum + (e.collectedCash ?? e.bonoValue ?? 0), 0)
+      );
+
+      // Legacy per-item unsubmitted sales (kept only for backward compatibility with older records)
       const unsubmittedBonos = db.barSales.filter(
         (s) =>
           s.date === todayISO &&
@@ -65,37 +74,36 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
           (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier' &&
           !s.handedOverToCashier
       );
-      const unsubmittedTotal = roundBonoAmount(
+      const unsubmittedLegacyTotal = roundBonoAmount(
         unsubmittedBonos.reduce((sum, s) => sum + s.totalAmount, 0)
       );
-      const unsubmittedCount = unsubmittedBonos.length;
+      const pendingHandoverTotal = roundBonoAmount(pendingAggregateBarTotal + unsubmittedLegacyTotal);
+      const pendingSubmissionCount = pendingBarHandovers.length + unsubmittedBonos.length;
 
       const todayBarSales = db.barSales.filter(
         (s) => s.date === todayISO && !s.voided && s.cashierStatus !== 'Voided'
       );
-      const handedOverTodayTotal = roundBonoAmount(
-        todayBarSales
-          .filter(
-            (s) =>
-              Boolean(s.handedOverToCashier) ||
-              (s.cashierStatus ?? 'Synced with Cashier') === 'Synced with Cashier'
-          )
-          .reduce((sum, s) => sum + s.totalAmount, 0)
-      );
-      const syncedTodayTotal = roundBonoAmount(
+      const syncedLegacyTodayTotal = roundBonoAmount(
         todayBarSales
           .filter((s) => (s.cashierStatus ?? 'Synced with Cashier') === 'Synced with Cashier')
           .reduce((sum, s) => sum + s.totalAmount, 0)
       );
-      const awaitingCashierAcceptTotal = roundBonoAmount(
-        todayBarSales
-          .filter(
-            (s) =>
-              Boolean(s.handedOverToCashier) &&
-              (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier'
-          )
-          .reduce((sum, s) => sum + s.totalAmount, 0)
+      const authorizedAggregateToday = entries.filter(
+        (e) =>
+          e.eventType === 'bar_handover' &&
+          e.status === 'AUTHORIZED' &&
+          e.date === todayISO &&
+          !(Array.isArray(e.sourceSaleIds) && e.sourceSaleIds.length > 0)
       );
+      const authorizedAggregateTodayTotal = roundBonoAmount(
+        authorizedAggregateToday.reduce((sum, e) => sum + (e.collectedCash ?? e.bonoValue ?? 0), 0)
+      );
+      const authorizedTodayTotal = roundBonoAmount(
+        authorizedAggregateTodayTotal + syncedLegacyTodayTotal
+      );
+      const authorizedTodayCount =
+        authorizedAggregateToday.length +
+        todayBarSales.filter((s) => (s.cashierStatus ?? 'Synced with Cashier') === 'Synced with Cashier').length;
 
       const openCustomerBottles = db.bottleReturns.filter(
         (b) => b.partyType === 'Customer' && (b.returnStatus ?? 'Pending') !== 'Full Return'
@@ -122,47 +130,39 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
         cells: [
           {
             label: isAm
-              ? 'ያልተረከቡ ከአስተናጋጅ የተሰበሰቡ ቦኖዎች'
-              : 'Unsubmitted Bonos Collected (Waiters)',
-            value: formatETB(unsubmittedTotal),
+              ? 'ካሸር ማረጋገጫ የሚጠብቅ ካሽ'
+              : 'Pending Cashier Acceptance',
+            value: formatETB(pendingHandoverTotal),
             sublabel:
-              unsubmittedCount > 0
+              pendingSubmissionCount > 0
                 ? isAm
-                  ? `${unsubmittedCount} ቦኖዎች ተሰብስበዋል · ለካሸር ርክክብ ዝግጁ`
-                  : `${unsubmittedCount} bono(s) collected · Ready for handover`
+                  ? `${pendingSubmissionCount} የባር ሽያጭ ርክክብ ወደ ካሸር ተልኳል · ማረጋገጫ ይጠብቃል`
+                  : `${pendingSubmissionCount} bar sales submission(s) awaiting Cashier approval`
                 : isAm
-                ? 'ሁሉም ተረክበዋል · ወደ 0.00 ብር ተመልሷል'
-                : 'Reset to 0.00 ETB · All bonos handed over',
-            tone: unsubmittedCount > 0 ? 'gold' : 'sage',
-            statusIcon: unsubmittedCount === 0 ? 'ok' : undefined,
+                ? 'ወደ 0.00 ብር ተመልሷል · በዕለቱ የተሸጠ መጠጥ ለመመዝገብ ዝግጁ'
+                : 'Reset to 0.00 ETB · Ready to submit daily drinks sales',
+            tone: pendingSubmissionCount > 0 ? 'gold' : 'sage',
+            statusIcon: pendingSubmissionCount === 0 ? 'ok' : undefined,
           },
           {
-            label: isAm ? 'የባር መደርደሪያ ጠቅላላ ዋጋ' : 'Bar Shelf Stock Value',
-            value: formatETB(barShelfValue),
+            label: isAm ? 'ዛሬ በካሸር የተረጋገጠ ሽያጭ' : 'Authorized Bar Drinks Sales Today',
+            value: formatETB(authorizedTodayTotal),
             sublabel: isAm
-              ? `${barShelfUnits} ፍሬ በመደርደሪያ${
-                  barWastageToday > 0 ? ` · ብልሽት ${formatETB(barWastageToday, false)}` : ''
-                }`
-              : `${barShelfUnits} units on shelf${
-                  barWastageToday > 0 ? ` · Wastage ${formatETB(barWastageToday, false)}` : ''
-                }`,
+              ? `${authorizedTodayCount} ርክክብ በካሸር ተረጋግጧል`
+              : `${authorizedTodayCount} authorized handover(s) today`,
             tone: 'sage',
           },
           {
             label: isAm
-              ? 'ዛሬ የተረከቡ ቦኖዎች እና ባዶ ጠርሙስ'
-              : 'Handed Over Today & Empty Bottles',
-            value: formatETB(handedOverTodayTotal),
+              ? 'የባር መደርደሪያ ዋጋ እና ባዶ ጠርሙስ'
+              : 'Bar Shelf Stock Value & Empty Bottles',
+            value: formatETB(barShelfValue),
             sublabel: isAm
-              ? `የተናበበ ${formatETB(syncedTodayTotal, false)}${
-                  awaitingCashierAcceptTotal > 0
-                    ? ` · ካሸር የሚጠብቅ ${formatETB(awaitingCashierAcceptTotal, false)}`
-                    : ''
+              ? `${barShelfUnits} ፍሬ በመደርደሪያ${
+                  barWastageToday > 0 ? ` · ብልሽት ${formatETB(barWastageToday, false)}` : ''
                 } · ባዶ ጠርሙስ: ${emptyLabel}`
-              : `Synced ${formatETB(syncedTodayTotal, false)}${
-                  awaitingCashierAcceptTotal > 0
-                    ? ` · Awaiting accept ${formatETB(awaitingCashierAcceptTotal, false)}`
-                    : ''
+              : `${barShelfUnits} units on shelf${
+                  barWastageToday > 0 ? ` · Wastage ${formatETB(barWastageToday, false)}` : ''
                 } · Empty: ${emptyLabel}`,
             tone: pendingBottles + pendingCrates > 0 ? 'warn' : 'neutral',
           },
@@ -172,39 +172,31 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
 
     // 2. CASHIER LIVE BALANCE STRIP
     if (activeModule === 'cashier') {
-      const cashierIdSet = new Set<string>();
-      if (activeUser.role === 'cashier') {
-        cashierIdSet.add(activeUser.id);
-      } else {
-        db.users.filter((u) => u.role === 'cashier' && u.active).forEach((u) => cashierIdSet.add(u.id));
-        entries.forEach((e) => e.cashierId && cashierIdSet.add(e.cashierId));
-      }
-      const scopedCashierIds = cashierIdSet.size > 0 ? Array.from(cashierIdSet) : [activeUser.id];
+      const hasDefaultCashierUser = db.users.some((u) => u.id === 'usr-cashier' && u.active);
+      const cashierMatcher =
+        activeUser.role === 'cashier'
+          ? (cid: string) =>
+              cid === activeUser.id ||
+              (cid === 'usr-cashier' &&
+                (activeUser.id === 'usr-cashier' || !hasDefaultCashierUser))
+          : () => true;
 
-      let poolQty = 0;
-      let poolValue = 0;
-      for (const cid of scopedCashierIds) {
-        const stockMap = computeCashierBonoStockByDenom(entries, cid);
-        for (const [val, qty] of stockMap.entries()) {
-          poolQty += qty;
-          poolValue += val * qty;
-        }
-      }
-      poolValue = roundBonoAmount(poolValue);
+      const poolValue = computeCashierAvailableCashPool(entries, cashierMatcher);
+      const pendingFromOwnerCount = entries.filter(
+        (e) =>
+          e.eventType === 'allocation' &&
+          e.status === 'Pending Cashier Acceptance' &&
+          cashierMatcher(e.cashierId)
+      ).length;
 
       const waiters = resolveActiveWaiters(db.employees, db.users);
-      const scopeCashierId = activeUser.role === 'cashier' ? activeUser.id : '';
       let waiterFloatValue = 0;
-      let waiterFloatQty = 0;
       let unsettledWaiterCount = 0;
       for (const w of waiters) {
-        const held = computeWaiterBonoStockByDenom(entries, scopeCashierId, w.id);
-        if (held.size > 0) {
+        const held = computeWaiterHeldCashFloat(entries, cashierMatcher, w.id);
+        if (held > 0) {
           unsettledWaiterCount += 1;
-          for (const [val, qty] of held.entries()) {
-            waiterFloatQty += qty;
-            waiterFloatValue += val * qty;
-          }
+          waiterFloatValue += held;
         }
       }
       waiterFloatValue = roundBonoAmount(waiterFloatValue);
@@ -235,15 +227,27 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
         cashCollected + bankTelebirrCollected + approvedCredit
       );
 
-      const pendingBarSyncTotal = roundBonoAmount(
-        db.barSales
+      const pendingAggregateBarSyncTotal = roundBonoAmount(
+        entries
           .filter(
-            (s) =>
-              !s.voided &&
-              s.cashierStatus !== 'Voided' &&
-              (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier'
+            (e) =>
+              e.eventType === 'bar_handover' &&
+              e.status === 'PENDING_CASHIER_AUTH' &&
+              !(Array.isArray(e.sourceSaleIds) && e.sourceSaleIds.length > 0) &&
+              cashierMatcher(e.cashierId)
           )
-          .reduce((s, b) => s + b.totalAmount, 0)
+          .reduce((s, e) => s + (e.collectedCash ?? e.bonoValue ?? 0), 0)
+      );
+      const pendingBarSyncTotal = roundBonoAmount(
+        pendingAggregateBarSyncTotal +
+          db.barSales
+            .filter(
+              (s) =>
+                !s.voided &&
+                s.cashierStatus !== 'Voided' &&
+                (s.cashierStatus ?? 'Synced with Cashier') === 'Pending Cashier'
+            )
+            .reduce((s, b) => s + b.totalAmount, 0)
       );
       const pendingKitchenSyncTotal = roundBonoAmount(
         db.kitchenBonos
@@ -276,21 +280,25 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
             tone: 'gold',
           },
           {
-            label: isAm ? 'የካሸር ቦኖ ገንዳ ባላንስ' : 'Cashier Bono Pool Balance',
+            label: isAm ? 'የካሸር መነሻ ካሽ ባላንስ' : 'Cashier Starting Cash Pool',
             value: formatETB(poolValue),
             sublabel: isAm
-              ? `በመሳቢያ ውስጥ: ${poolQty} ቦኖዎች`
-              : `${poolQty} bonos available in pool`,
+              ? pendingFromOwnerCount > 0
+                ? `${pendingFromOwnerCount} ከባለቤት የሚጠብቅ መነሻ ገንዘብ አለ`
+                : 'ለአስተናጋጆች መስሪያ ካሽ ለመስጠት ዝግጁ'
+              : pendingFromOwnerCount > 0
+              ? `${pendingFromOwnerCount} pending starting cash from Owner`
+              : 'Available cash pool for waiter working cash',
             tone: 'sage',
           },
           {
-            label: isAm ? 'ያልተዘጉ ፍሎቶች እና የሚጠብቁ ቦኖዎች' : 'Open Floats & Pending Sync',
+            label: isAm ? 'በአስተናጋጆች እጅ ያለ መነሻ ካሽ' : 'Waiter Working Cash Held & Pending',
             value: formatETB(waiterFloatValue),
             sublabel: isAm
-              ? `${unsettledWaiterCount} አስተናጋጅ (${waiterFloatQty} ቦኖ)${
+              ? `${unsettledWaiterCount} አስተናጋጆች ይዘዋል${
                   pendingSyncTotal > 0 ? ` · የሚጠብቅ ${formatETB(pendingSyncTotal, false)}` : ''
                 }`
-              : `${unsettledWaiterCount} waiter(s) (${waiterFloatQty} bonos)${
+              : `${unsettledWaiterCount} waiter(s) holding cash${
                   pendingSyncTotal > 0 ? ` · Pending sync ${formatETB(pendingSyncTotal, false)}` : ''
                 }`,
             tone: waiterFloatValue > 0 || pendingSyncTotal > 0 ? 'warn' : 'neutral',
@@ -379,17 +387,12 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
 
     // 4. KITCHEN LIVE BALANCE STRIP
     if (activeModule === 'kitchen') {
-      const dropBoxes = computeDropBoxTotalsByStation(entries, todayISO);
-      const kitchenDropBoxTotal = dropBoxes.Kitchen.totalValue;
-      const jebenaDropBoxTotal = dropBoxes['Jebena Buna'].totalValue;
-
       const validTodayKitchen = db.kitchenBonos.filter(
         (k) => k.date === todayISO && !k.voided && k.cashierStatus !== 'Voided'
       );
+      const kitchenButcheryOrders = validTodayKitchen.filter((k) => k.ticketType !== 'jebena_buna');
       const kitchenButcherySalesToday = roundBonoAmount(
-        validTodayKitchen
-          .filter((k) => k.ticketType !== 'jebena_buna')
-          .reduce((s, k) => s + k.totalAmount, 0)
+        kitchenButcheryOrders.reduce((s, k) => s + k.totalAmount, 0)
       );
       const jebenaSalesToday = roundBonoAmount(
         validTodayKitchen
@@ -423,12 +426,12 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
         cells: [
           {
             label: isAm
-              ? 'የኪችን እና ስጋ ቤት ድሮፕ ቦክስ'
-              : 'Kitchen & Butchery Drop Box Total',
-            value: formatETB(kitchenDropBoxTotal),
+              ? 'የዛሬ የኪችን እና ስጋ ቤት ትዕዛዞች'
+              : 'Kitchen & Butchery Orders Today',
+            value: formatETB(kitchenButcherySalesToday),
             sublabel: isAm
-              ? `የዛሬ የኪችን/ስጋ ቤት ቲኬቶች: ${formatETB(kitchenButcherySalesToday)}`
-              : `Kitchen & Butchery Bonos Today: ${formatETB(kitchenButcherySalesToday)}`,
+              ? `${kitchenButcheryOrders.length} ትዕዛዞች ዛሬ ተመዝግበዋል`
+              : `${kitchenButcheryOrders.length} orders logged today`,
             tone: 'gold',
           },
           {
@@ -439,8 +442,8 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
               isAm ? 'ጀበና' : 'Jebenas'
             }`,
             sublabel: isAm
-              ? `${jebenaOrdersCount} ትዕዛዞች · ድሮፕ ቦክስ ${formatETB(jebenaDropBoxTotal)}`
-              : `${jebenaOrdersCount} orders · Drop Box ${formatETB(jebenaDropBoxTotal)}`,
+              ? `${jebenaOrdersCount} ትዕዛዞች · ${jebenaBatchCount} የተፈላ ጀበና`
+              : `${jebenaOrdersCount} orders · ${jebenaBatchCount} brewed batches`,
             tone: 'sage',
           },
           {
@@ -500,7 +503,6 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
 
       const hasActivity =
         threeWayToday.cashierTotalRevenue > 0 ||
-        threeWayToday.dropBoxPhysicalTotal > 0 ||
         threeWayToday.issuedGoodsTotal > 0 ||
         storeIssuedToday > 0;
       const fourWayOk = threeWayToday.isBalanced && pendingStoreReconciliations === 0;
@@ -552,20 +554,14 @@ export const WorkspaceLiveBalanceStrip: React.FC = () => {
             label: isAm ? 'ባለ 4-መንገድ ማተሳሰብ ሁኔታ' : '4-Way Reconciliation Status',
             value: reconValue,
             sublabel: isAm
-              ? `ካሸር ${formatETB(threeWayToday.cashierTotalRevenue, false)} · ሣጥን ${formatETB(
-                  threeWayToday.dropBoxPhysicalTotal,
+              ? `ካሸር ${formatETB(threeWayToday.cashierTotalRevenue, false)} · ክፍሎች ${formatETB(
+                  threeWayToday.issuedGoodsTotal,
                   false
-                )} · ክፍሎች ${formatETB(threeWayToday.issuedGoodsTotal, false)} · ስቶር ${formatETB(
-                  storeIssuedToday,
+                )} · ስቶር ${formatETB(storeIssuedToday, false)}`
+              : `Cashier ${formatETB(threeWayToday.cashierTotalRevenue, false)} · Depts ${formatETB(
+                  threeWayToday.issuedGoodsTotal,
                   false
-                )}`
-              : `Cashier ${formatETB(threeWayToday.cashierTotalRevenue, false)} · Box ${formatETB(
-                  threeWayToday.dropBoxPhysicalTotal,
-                  false
-                )} · Depts ${formatETB(threeWayToday.issuedGoodsTotal, false)} · Store ${formatETB(
-                  storeIssuedToday,
-                  false
-                )}`,
+                )} · Store ${formatETB(storeIssuedToday, false)}`,
             tone: !hasActivity ? 'neutral' : fourWayOk ? 'sage' : 'warn',
             statusIcon: !hasActivity ? 'idle' : fourWayOk ? 'ok' : 'warn',
           },

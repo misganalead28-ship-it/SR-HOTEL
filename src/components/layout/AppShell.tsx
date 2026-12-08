@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   Boxes,
   Calendar,
+  CheckCircle2,
   ChefHat,
   ChevronRight,
   Crown,
@@ -19,7 +20,10 @@ import {
 } from 'lucide-react';
 import { useHotel } from '../../context/HotelContext';
 import { AppModule } from '../../types/hotel';
+import { computeWaiterHeldCashFloat } from '../../utils/bonoUtils';
 import { formatDisplayDate, getTodayISO } from '../../utils/ethiopianCalendar';
+import { resolveWaitersWithoutSystemAccess } from '../../utils/staffHelpers';
+import { WaiterFloatReturnModal } from '../cashier/WaiterFloatReturnModal';
 import { WorkspaceLiveBalanceStrip } from '../common/WorkspaceLiveBalanceStrip';
 
 interface AppShellProps {
@@ -35,6 +39,7 @@ const BRAND_LOGO_URL = '/assets/aistudio/Sidama_Rediet_Hotel_Logo_dc875741.png';
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const {
+    db,
     firebaseUser,
     signOutUser,
     changePassword,
@@ -51,6 +56,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     headerTasks,
     activeTaskId,
     setActiveTaskId,
+    setWaiterFloatReturnOpen,
+    waiterFloatToast,
+    setWaiterFloatToast,
   } = useHotel();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -63,6 +71,18 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
+
+  const pendingNonSystemWaiterCount = useMemo(() => {
+    if (activeUser.role !== 'cashier') return 0;
+    const entries = db.bonoHandoverEntries ?? [];
+    const hasDefaultCashier = db.users.some((u) => u.id === 'usr-cashier' && u.active);
+    const matchCashier = (entryCashierId: string) =>
+      entryCashierId === activeUser.id ||
+      (entryCashierId === 'usr-cashier' && (activeUser.id === 'usr-cashier' || !hasDefaultCashier));
+    return resolveWaitersWithoutSystemAccess(db.employees, db.users).filter(
+      (w) => computeWaiterHeldCashFloat(entries, matchCashier, w.id) > 0
+    ).length;
+  }, [activeUser.id, activeUser.role, db.bonoHandoverEntries, db.employees, db.users]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -252,12 +272,30 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             </span>
           </div>
 
-          {/* Right Zone: Single Essential Quick Language Action */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right Zone: Cashier Waiter Float Return Action + Language Toggle */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {activeUser.role === 'cashier' && (
+              <button
+                type="button"
+                onClick={() => setWaiterFloatReturnOpen(true)}
+                data-testid="topbar-waiter-float-return-btn"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-bold text-white bg-[#D97706] hover:bg-amber-700 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+              >
+                <Banknote className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {language === 'am' ? 'የአስተናጋጅ ካሽ መመለሻ' : 'Waiter Float Return'}
+                </span>
+                {pendingNonSystemWaiterCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-white/20 font-mono text-[10px] font-bold tabular-nums">
+                    {pendingNonSystemWaiterCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setLanguage(language === 'en' ? 'am' : 'en')}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-200/90 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-200/90 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
             >
               <Globe className="w-3.5 h-3.5 text-[#D97706]" />
               <span>{language === 'en' ? 'አማርኛ' : 'English'}</span>
@@ -534,6 +572,30 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
       {/* Main Content Container */}
       <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto print-container">
+        {waiterFloatToast && activeUser.role === 'cashier' && (
+          <div
+            role="status"
+            data-testid="waiter-float-toast"
+            className={`mb-4 px-4 py-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 no-print ${
+              waiterFloatToast.ok
+                ? 'bg-[#ECFDF5] border-emerald-200 text-emerald-950'
+                : 'bg-rose-50 border-rose-200 text-rose-950'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#4D7C5B] shrink-0" />
+              <span>{waiterFloatToast.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWaiterFloatToast(null)}
+              aria-label={language === 'am' ? 'ዝጋ' : 'Dismiss'}
+              className="p-1 rounded hover:bg-black/5 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {(activeTaskId === '__summary__' ||
           activeModule === 'cashier' ||
           activeModule === 'bar') && <WorkspaceLiveBalanceStrip />}
@@ -641,6 +703,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </section>
         </div>
       )}
+
+      {activeUser.role === 'cashier' && <WaiterFloatReturnModal />}
     </div>
   );
 };

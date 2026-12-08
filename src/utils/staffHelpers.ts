@@ -513,6 +513,25 @@ export function resolveActiveWaiters(
   return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export function resolveWaitersWithoutSystemAccess(
+  employees: Employee[],
+  users: SystemUser[]
+): ActiveWaiterOption[] {
+  const activeUserIds = new Set(users.filter((u) => u.active).map((u) => u.id));
+  const activeUserNames = new Set(
+    users
+      .filter((u) => u.active)
+      .map((u) => normalizePersonKey(u.name || u.username || ''))
+      .filter(Boolean)
+  );
+  return resolveActiveWaiters(employees, users).filter(
+    (w) =>
+      w.source === 'employee' &&
+      !activeUserIds.has(w.id) &&
+      !activeUserNames.has(normalizePersonKey(w.name))
+  );
+}
+
 export function findActiveWaiterById(
   waiterId: string,
   employees: Employee[],

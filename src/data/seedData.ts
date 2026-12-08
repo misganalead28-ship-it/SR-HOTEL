@@ -2044,7 +2044,7 @@ export function createSeedDatabase(): HotelDatabase {
   const kitchenBonos: KitchenBonoOrder[] = [
     {
       id: 'bono-seed-1',
-      bonoNumber: 'BN-1024',
+      bonoNumber: 'KT-1024',
       ticketType: 'kitchen_ticket',
       date: today,
       menuItemId: 'mnu-tibs',
@@ -2058,7 +2058,7 @@ export function createSeedDatabase(): HotelDatabase {
     },
     {
       id: 'bono-seed-2',
-      bonoNumber: 'BN-1023',
+      bonoNumber: 'KT-1023',
       ticketType: 'kitchen_ticket',
       date: today,
       menuItemId: 'mnu-beyaynetu',
@@ -2103,7 +2103,7 @@ export function createSeedDatabase(): HotelDatabase {
     },
     {
       id: 'bono-seed-5',
-      bonoNumber: 'BN-1020',
+      bonoNumber: 'KT-1020',
       ticketType: 'kitchen_ticket',
       date: today,
       menuItemId: 'mnu-pasta',
@@ -2127,10 +2127,10 @@ export function createSeedDatabase(): HotelDatabase {
       date: today,
       type: 'income',
       category: 'Food Sales',
-      description: 'Kitchen Ticket BN-1023 — 4x Sidama Beyaynetu Platter (Fasting)',
+      description: 'Kitchen Order KT-1023 — 4x Sidama Beyaynetu Platter (Fasting)',
       amount: 1160,
       paymentMethod: 'Telebirr',
-      referenceNo: 'BN-1023',
+      referenceNo: 'KT-1023',
       status: 'Approved',
       recordedBy: 'Selamawit Girma',
       approvedBy: 'Selamawit Girma',
@@ -2141,7 +2141,7 @@ export function createSeedDatabase(): HotelDatabase {
       date: today,
       type: 'income',
       category: 'Bar Sales',
-      description: 'Bar Bono BAR-101 — 6x St. George Beer',
+      description: 'Bar Cash Order BAR-101 — 6x St. George Beer',
       amount: 660,
       paymentMethod: 'Cash',
       referenceNo: 'BAR-101',

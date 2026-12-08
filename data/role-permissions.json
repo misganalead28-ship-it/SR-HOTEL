@@ -31,9 +31,9 @@
       "canVoidOrDiscountWithoutApproval": true
     },
     "passwordCustomized": true,
-    "passwordHash": "scrypt:b89fcf67569139caa8853cac6de37460:0df7d90fafa64f5e4b9c9e572ad9647d76691117478c00b41faf7ba3d3c96bfc0256e6b7f3b608ccb6fcb0091eb79860a74a2bd2b1f5e2462f33f0dfdd6cc4e1",
-    "updatedAt": "2026-12-07T08:35:12.438Z",
-    "updatedBy": "Kidist Zenebe"
+    "passwordHash": "scrypt:f669e6eb38fb62a6e1c08c58dd78e456:46af2a1fbb21f997220f8d23c4940e4450ed5c7584c05758e5320fb10e7e945b3be6a000bcc4729dda59719e69efde89774c3484fa299161e53e0aa3d45876bf",
+    "updatedAt": "2026-12-08T12:03:40.337Z",
+    "updatedBy": "Owner"
   },
   {
     "id": "manager",
@@ -100,9 +100,9 @@
       "canVoidOrDiscountWithoutApproval": false
     },
     "passwordCustomized": true,
-    "passwordHash": "scrypt:5d9c6afda7cf228be8987671788e4403:5d3ee68e4f3f53396222104ecd87d08c16dcbe2f169b7c88c13f1c2fd9a61472216d011aca45864de486aa6dd41e645c644afb858ab3835b8983a28657a64bcf",
-    "updatedAt": "2026-12-07T09:00:40.522Z",
-    "updatedBy": "solon belete"
+    "passwordHash": "scrypt:def2f534c3d2521bcfcb0f238db5b4bd:525a3fb323f26f68a7832626564ae9ddda2b7c949e1e062a6c74e0830c7816973f3f5778d4caba2c20767ecd2c65da10102dfa7733a2f87e20d77d9498cb881f",
+    "updatedAt": "2026-12-08T12:03:56.670Z",
+    "updatedBy": "Cashier"
   },
   {
     "id": "storekeeper",
@@ -135,7 +135,10 @@
       "canUpdateKdsBar": false,
       "canVoidOrDiscountWithoutApproval": false
     },
-    "passwordCustomized": false
+    "passwordCustomized": true,
+    "passwordHash": "scrypt:78f6c088942008fba346320c18e042b8:f97c138d04993f89049b91925422fb62f7a488532649952c1ac5f086832f657068d588fe2cfaba08384e9029de0555c2c574f92480af74d6e67744e4bfabcda4",
+    "updatedAt": "2026-12-08T12:03:50.720Z",
+    "updatedBy": "Storekeeper"
   },
   {
     "id": "barman",
@@ -168,7 +171,10 @@
       "canUpdateKdsBar": true,
       "canVoidOrDiscountWithoutApproval": false
     },
-    "passwordCustomized": false
+    "passwordCustomized": true,
+    "passwordHash": "scrypt:ec9c65990276c65257967077a2d460a4:3eacc3a23499a7ce74413319915c39606d5e7431ab84d014ca4551bbf4bd119afc1427a3d385748152bf6a684ea83da8838ef8217a55b97b85dc917d0334861a",
+    "updatedAt": "2026-12-08T12:05:00.916Z",
+    "updatedBy": "Barman"
   },
   {
     "id": "kitchen",
@@ -201,7 +207,10 @@
       "canUpdateKdsBar": false,
       "canVoidOrDiscountWithoutApproval": false
     },
-    "passwordCustomized": false
+    "passwordCustomized": true,
+    "passwordHash": "scrypt:31c5010061bf1b969c0f7f37a2c61642:bceb0acac130f1359ea7c75cfaf79a52db565bd9dc2460904102017d33f231e74b66606a4a8aa1927670f1a07cd51768d3ea7f755c0c383799eca6dadf77355f",
+    "updatedAt": "2026-12-08T12:03:54.936Z",
+    "updatedBy": "Kitchen & Jebena"
   },
   {
     "id": "finance",

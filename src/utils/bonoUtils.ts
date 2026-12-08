@@ -277,6 +277,140 @@ export function computeWaiterFloatAccountability(
   };
 }
 
+export function getEntryCashAmount(entry: BonoHandoverEntry): number {
+  const numericCandidates = [
+    entry.startingCash,
+    entry.expectedCash,
+    entry.collectedCash,
+  ];
+  for (const val of numericCandidates) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return roundBonoAmount(val);
+    }
+  }
+  const face = computeLinesFaceValue(getEntryDenominations(entry));
+  if (face > 0) return face;
+  const legacyFace = roundBonoAmount((Number(entry.bonoValue) || 0) * (Number(entry.bonoQuantity) || 0));
+  return legacyFace > 0 ? legacyFace : 0;
+}
+
+export function computeCashierAvailableCashPool(
+  entries: BonoHandoverEntry[],
+  cashierId: string | ((id: string) => boolean)
+): number {
+  if (!cashierId) return 0;
+  const matchCashier = typeof cashierId === 'function' ? cashierId : (id: string) => id === cashierId;
+  let pool = 0;
+
+  for (const entry of entries) {
+    if (!matchCashier(entry.cashierId)) continue;
+    if (entry.eventType === 'allocation' && entry.status === 'Accepted') {
+      pool += Number(entry.startingCash ?? getEntryCashAmount(entry)) || 0;
+    } else if (entry.eventType === 'settlement') {
+      pool += Number(entry.collectedCash ?? entry.expectedCash ?? getEntryCashAmount(entry)) || 0;
+    } else if (entry.eventType === 'waiter_issue') {
+      pool -= getEntryCashAmount(entry);
+    }
+  }
+
+  return roundBonoAmount(Math.max(0, pool));
+}
+
+export function computeWaiterHeldCashFloat(
+  entries: BonoHandoverEntry[],
+  cashierId: string | ((id: string) => boolean),
+  waiterId: string
+): number {
+  if (!waiterId) return 0;
+  const matchCashier =
+    typeof cashierId === 'function'
+      ? cashierId
+      : cashierId
+      ? (id: string) => id === cashierId
+      : () => true;
+  let held = 0;
+
+  for (const entry of entries) {
+    if (!matchCashier(entry.cashierId)) continue;
+    const amt = getEntryCashAmount(entry);
+
+    if (entry.eventType === 'waiter_issue' && entry.waiterId === waiterId) {
+      held += amt;
+    } else if (entry.eventType === 'settlement' && entry.waiterId === waiterId) {
+      const settledExpected = Math.max(Number(entry.expectedCash ?? 0) || 0, amt);
+      held -= settledExpected;
+    } else if (entry.eventType === 'shift_rollover') {
+      if (entry.waiterId === waiterId) {
+        held -= amt;
+      } else if (entry.targetWaiterId === waiterId) {
+        held += amt;
+      }
+    }
+  }
+
+  return roundBonoAmount(Math.max(0, held));
+}
+
+export function computeWaiterCashSummary(
+  entries: BonoHandoverEntry[],
+  waiterId: string,
+  waiterName: string,
+  dateFilter?: string
+): WaiterFloatSummary {
+  let openingFloatValue = 0;
+  let cashReplenishedValue = 0;
+  let transferCreditReplenishedValue = 0;
+  let rolledOutValue = 0;
+  let rolledInValue = 0;
+  let settledCollectedValue = 0;
+  let settledClearedValue = 0;
+
+  const scoped = dateFilter ? entries.filter((e) => e.date === dateFilter) : entries;
+  let netHeldAllDates = computeWaiterHeldCashFloat(entries, () => true, waiterId);
+  if (dateFilter) {
+    netHeldAllDates = computeWaiterHeldCashFloat(scoped, () => true, waiterId);
+  }
+
+  for (const entry of scoped) {
+    const amt = getEntryCashAmount(entry);
+
+    if (entry.eventType === 'waiter_issue' && entry.waiterId === waiterId) {
+      openingFloatValue += amt;
+    } else if (entry.eventType === 'replenish_cash' && entry.waiterId === waiterId) {
+      cashReplenishedValue += Number(entry.collectedCash ?? amt) || amt;
+    } else if (entry.eventType === 'replenish_transfer_credit' && entry.waiterId === waiterId) {
+      transferCreditReplenishedValue += Number(entry.collectedCash ?? amt) || amt;
+    } else if (entry.eventType === 'shift_rollover') {
+      if (entry.waiterId === waiterId) {
+        rolledOutValue += amt;
+      } else if (entry.targetWaiterId === waiterId) {
+        rolledInValue += amt;
+      }
+    } else if (entry.eventType === 'settlement' && entry.waiterId === waiterId) {
+      settledCollectedValue += Number(entry.collectedCash ?? 0) || 0;
+      settledClearedValue += Math.max(Number(entry.expectedCash ?? 0) || 0, amt);
+    }
+  }
+
+  const currentHeldValue = roundBonoAmount(Math.max(0, netHeldAllDates));
+  return {
+    waiterId,
+    waiterName,
+    openingFloatValue: roundBonoAmount(openingFloatValue),
+    currentHeldValue,
+    cashReplenishedValue: roundBonoAmount(cashReplenishedValue),
+    transferCreditReplenishedValue: roundBonoAmount(transferCreditReplenishedValue),
+    rolledOutValue: roundBonoAmount(rolledOutValue),
+    rolledInValue: roundBonoAmount(rolledInValue),
+    settledCollectedValue: roundBonoAmount(settledCollectedValue),
+    settledReturnedValue: roundBonoAmount(settledClearedValue),
+    accountableTotalValue: roundBonoAmount(
+      currentHeldValue + rolledOutValue + settledCollectedValue
+    ),
+    heldByDenom: [],
+  };
+}
+
 export function computeDropBoxTotalsByStation(
   entries: BonoHandoverEntry[],
   dateFilter?: string
@@ -350,31 +484,22 @@ export function computeThreeWayAuditSummary(params: {
       .reduce((s, t) => s + t.amount, 0)
   );
   const directCashierSalesTotal = roundBonoAmount(
-    Math.max(0, daySyncedIncomeTx - cashReplenishTotal - transferCreditReplenishTotal - cashierSettlementTotal)
+    Math.max(0, daySyncedIncomeTx - cashReplenishTotal - transferCreditReplenishTotal)
   );
 
-  const cashierTotalRevenue = roundBonoAmount(
-    Math.max(
-      daySyncedIncomeTx,
-      cashReplenishTotal + transferCreditReplenishTotal + cashierSettlementTotal
+  const cashierTotalRevenue = roundBonoAmount(daySyncedIncomeTx);
+
+  const legacyBarIssued = barSales
+    .filter((s) => s.date === date && !s.voided && s.cashierStatus !== 'Voided')
+    .reduce((sum, s) => sum + s.totalAmount, 0);
+  const aggregateBarHandovers = dayEntries
+    .filter(
+      (e) =>
+        e.eventType === 'bar_handover' &&
+        !(Array.isArray(e.sourceSaleIds) && e.sourceSaleIds.length > 0)
     )
-  );
-
-  const dropBoxes = computeDropBoxTotalsByStation(dayEntries, date);
-  const dropBoxByStation: Record<BonoStation, number> = {
-    Bar: dropBoxes.Bar.totalValue,
-    Kitchen: dropBoxes.Kitchen.totalValue,
-    'Jebena Buna': dropBoxes['Jebena Buna'].totalValue,
-  };
-  const dropBoxPhysicalTotal = roundBonoAmount(
-    dropBoxByStation.Bar + dropBoxByStation.Kitchen + dropBoxByStation['Jebena Buna']
-  );
-
-  const barIssued = roundBonoAmount(
-    barSales
-      .filter((s) => s.date === date && !s.voided && s.cashierStatus !== 'Voided')
-      .reduce((sum, s) => sum + s.totalAmount, 0)
-  );
+    .reduce((sum, e) => sum + (Number(e.collectedCash ?? 0) || 0), 0);
+  const barIssued = roundBonoAmount(legacyBarIssued + aggregateBarHandovers);
   const kitchenIssued = roundBonoAmount(
     kitchenBonos
       .filter(
@@ -405,9 +530,7 @@ export function computeThreeWayAuditSummary(params: {
   };
   const issuedGoodsTotal = roundBonoAmount(barIssued + kitchenIssued + jebenaIssued);
 
-  const discrepancyRevenueVsDropBox = roundBonoAmount(cashierTotalRevenue - dropBoxPhysicalTotal);
-  const discrepancyDropBoxVsIssued = roundBonoAmount(dropBoxPhysicalTotal - issuedGoodsTotal);
-  const exceptionCount = dayEntries.filter((e) => e.eventType === 'bono_exception').length;
+  const discrepancyRevenueVsIssued = roundBonoAmount(cashierTotalRevenue - issuedGoodsTotal);
 
   return {
     date,
@@ -416,17 +539,14 @@ export function computeThreeWayAuditSummary(params: {
     transferCreditReplenishTotal,
     cashierSettlementTotal,
     directCashierSalesTotal,
-    dropBoxPhysicalTotal,
-    dropBoxByStation,
+    dropBoxPhysicalTotal: issuedGoodsTotal,
+    dropBoxByStation: issuedByStation,
     issuedGoodsTotal,
     issuedByStation,
-    discrepancyRevenueVsDropBox,
-    discrepancyDropBoxVsIssued,
-    exceptionCount,
-    isBalanced:
-      Math.abs(discrepancyRevenueVsDropBox) < 0.01 &&
-      Math.abs(discrepancyDropBoxVsIssued) < 0.01 &&
-      exceptionCount === 0,
+    discrepancyRevenueVsDropBox: discrepancyRevenueVsIssued,
+    discrepancyDropBoxVsIssued: 0,
+    exceptionCount: 0,
+    isBalanced: Math.abs(discrepancyRevenueVsIssued) < 0.01,
   };
 }
 
@@ -434,7 +554,7 @@ export function formatDenominationSummary(
   lines: Array<{ bonoValue: number; quantity: number }>,
   currencyLabel = 'ETB'
 ): string {
-  if (lines.length === 0) return '0 bonos';
+  if (lines.length === 0) return `0 ${currencyLabel}`;
   return lines
     .map((line) => `${line.quantity}×${line.bonoValue} ${currencyLabel}`)
     .join(' · ');
